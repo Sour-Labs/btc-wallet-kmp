@@ -218,4 +218,32 @@ class HDWalletManagerTest {
         }
         assertTrue(ex.message!!.contains("depth 3"))
     }
+
+    @Test
+    fun malformedExtendedKeyErrorsDoNotQuoteTheKey() {
+        val xprv = accountXprvFor(Purpose.BIP84, Network.MAINNET)
+        val mistyped = xprv.dropLast(1) + if (xprv.last() == 'a') 'b' else 'a'
+        val malformed = listOf(mistyped, xprv.dropLast(1) + "0", xprv.take(20), "", testMnemonic.joinToString(" "))
+
+        val errors = malformed.map { key ->
+            assertFailsWith<Exception> { HDWalletManager.fromExtendedPrivateKey(key) }
+        } + (malformed + xprv).map { key -> // A valid xprv is no public key.
+            assertFailsWith<Exception> { HDWalletManager.fromExtendedPublicKey(key) }
+        }
+
+        // The stack trace also holds the messages of the causes.
+        val traces = errors.map { it.stackTraceToString() }
+        assertEquals(emptyList(), traces.filter { xprv.take(12) in it || "abandon" in it }.map { it.lines().first() })
+        assertTrue(errors.all { it is WalletInitializationException }, "wrong type: $errors")
+    }
+
+    @Test
+    fun invalidMnemonicErrorsDoNotQuoteTheWords() {
+        val badChecksum = List(12) { "abandon" }
+        val badWord = testMnemonic.dropLast(1) + "secretword"
+        val traces = listOf(badChecksum, badWord).map { words ->
+            assertFailsWith<IllegalArgumentException> { HDWalletManager.fromMnemonic(words) }.stackTraceToString()
+        }
+        assertEquals(emptyList(), traces.filter { "abandon" in it || "secretword" in it })
+    }
 }

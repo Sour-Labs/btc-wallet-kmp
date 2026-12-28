@@ -106,6 +106,10 @@ object SeedManager {
      * @throws IllegalArgumentException if the mnemonic code is invalid.
      */
     fun List<String>.validate(wordlist: List<String> = englishWordlist) {
+        // bitcoin-kmp's own check of the words quotes the unknown word, which can be a
+        // mistyped secret. So this one runs first, and gives only its position.
+        val unknown = indexOfFirst { it !in wordlist }
+        require(unknown < 0) { "Invalid mnemonic: word ${unknown + 1} is not in the wordlist" }
         MnemonicCode.validate(mnemonics = this, wordlist = wordlist)
     }
 

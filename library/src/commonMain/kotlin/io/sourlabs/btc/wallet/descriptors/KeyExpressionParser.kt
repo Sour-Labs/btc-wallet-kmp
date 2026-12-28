@@ -59,7 +59,7 @@ internal object KeyExpressionParser {
         val prefix = rest.substring(0, 4)
         if (prefix !in SUPPORTED_XPUB_PREFIXES) {
             throw DescriptorException.Unsupported(
-                "expected an extended public key (xpub/ypub/zpub/tpub/upub/vpub); got prefix '$prefix'"
+                "expected an extended public key (xpub/ypub/zpub/tpub/upub/vpub)"
             )
         }
 
@@ -76,7 +76,7 @@ internal object KeyExpressionParser {
 
         if (suffix !in ACCEPTED_DERIVATION_SUFFIXES) {
             throw DescriptorException.Unsupported(
-                "unsupported derivation suffix '$suffix'; only /0/*, /<0;1>/*, and /{0,1}/* are accepted"
+                "unsupported derivation suffix; only /0/*, /<0;1>/*, and /{0,1}/* are accepted"
             )
         }
 
@@ -88,9 +88,7 @@ internal object KeyExpressionParser {
         val firstSlash = text.indexOf('/')
         val fpHex = if (firstSlash < 0) text else text.substring(0, firstSlash)
         if (fpHex.length != 8 || !fpHex.all { it.isHexDigit() }) {
-            throw DescriptorException.Malformed(
-                "key origin fingerprint must be 8 hex characters; got '$fpHex'"
-            )
+            throw DescriptorException.Malformed("key origin fingerprint must be 8 hex characters")
         }
         val fingerprint = ByteArray(4) { i ->
             fpHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
@@ -111,9 +109,9 @@ internal object KeyExpressionParser {
             else -> step to false
         }
         val index = numberPart.toLongOrNull()
-            ?: throw DescriptorException.Malformed("invalid path step '$step'")
+            ?: throw DescriptorException.Malformed("invalid path step in key origin")
         if (index < 0 || index > 0x7fffffffL) {
-            throw DescriptorException.Malformed("path step out of range: '$step'")
+            throw DescriptorException.Malformed("path step out of range in key origin")
         }
         return Descriptor.PathStep(index, hardened)
     }

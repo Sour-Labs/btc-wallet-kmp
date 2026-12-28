@@ -30,7 +30,7 @@ internal object MultisigDescriptorParser {
     private fun parseBody(body: String): MultisigDescriptor {
         val openIdx = body.indexOf('(')
         if (openIdx <= 0 || !body.endsWith(')')) {
-            throw DescriptorException.Malformed("expected wsh(sortedmulti(...)) form, got '$body'")
+            throw DescriptorException.Malformed("expected wsh(sortedmulti(...)) form")
         }
         val name = body.substring(0, openIdx)
         val inner = body.substring(openIdx + 1, body.length - 1)
@@ -41,7 +41,7 @@ internal object MultisigDescriptorParser {
                     "use wsh(sortedmulti(...)) for native-segwit multisig"
             )
             else -> throw DescriptorException.Unsupported(
-                "expected wsh(...) at the top level for a multisig descriptor; got $name()"
+                "expected wsh(...) at the top level for a multisig descriptor"
             )
         }
     }
@@ -60,7 +60,7 @@ internal object MultisigDescriptorParser {
                     "use wsh(sortedmulti(...)) for canonical BIP-67 key ordering"
             )
             else -> throw DescriptorException.Unsupported(
-                "wsh($innerName(...)) is not supported (only wsh(sortedmulti(...)) for now)"
+                "only wsh(sortedmulti(...)) is supported within wsh() for now"
             )
         }
     }
@@ -69,13 +69,11 @@ internal object MultisigDescriptorParser {
         val parts = splitTopLevel(args)
         if (parts.size < 2) {
             throw DescriptorException.Malformed(
-                "sortedmulti requires a threshold and at least one key; got '$args'"
+                "sortedmulti requires a threshold and at least one key"
             )
         }
         val threshold = parts.first().trim().toIntOrNull()
-            ?: throw DescriptorException.Malformed(
-                "sortedmulti threshold must be a positive integer; got '${parts.first().trim()}'"
-            )
+            ?: throw DescriptorException.Malformed("sortedmulti threshold must be a positive integer")
         if (threshold < 1) {
             throw DescriptorException.Malformed("sortedmulti threshold must be ≥ 1; got $threshold")
         }

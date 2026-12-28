@@ -10,9 +10,13 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Security
 
-- `toString()` of `WalletConfig.FromMnemonic`, `FromSeed` and
-  `FromExtendedPrivateKey` now prints `***` for the mnemonic, passphrase, seed and
-  extended private key, so a logged config can't leak them.
+- `toString()` of every `WalletConfig` now prints `***` for the mnemonic, passphrase,
+  seed, extended key or descriptor, so a config in a log line or a string template
+  does not show them. This covers `toString()` only: the properties still hold the
+  secrets, so do not pass a config to a serializer that reads its properties.
+- Errors for a malformed descriptor, extended key or mnemonic no longer quote the
+  input, which can be a secret that the user pasted. A malformed extended key now
+  throws `WalletInitializationException`, in place of bitcoin-kmp's own exception.
 
 ## [0.7.1] - 2026-09-28
 

@@ -20,7 +20,7 @@ internal object DescriptorParser {
     private fun parseBody(body: String): Descriptor {
         val openIdx = body.indexOf('(')
         if (openIdx <= 0 || !body.endsWith(')')) {
-            throw DescriptorException.Malformed("expected wrapper(...) form, got '$body'")
+            throw DescriptorException.Malformed("expected wrapper(...) form")
         }
         val name = body.substring(0, openIdx)
         val inner = body.substring(openIdx + 1, body.length - 1)
@@ -57,7 +57,9 @@ internal object DescriptorParser {
             "addr" -> throw DescriptorException.Unsupported("addr() is not supported (raw address)")
             "raw" -> throw DescriptorException.Unsupported("raw() is not supported (raw script)")
             "combo" -> throw DescriptorException.Unsupported("combo() is not supported")
-            else -> throw DescriptorException.Unsupported("unknown descriptor function: $name()")
+            else -> throw DescriptorException.Unsupported(
+                "unknown descriptor function; expected pkh, wpkh, sh or tr"
+            )
         }
     }
 
@@ -69,7 +71,7 @@ internal object DescriptorParser {
         val innerName = inner.substring(0, openIdx)
         if (innerName != "wpkh") {
             throw DescriptorException.Unsupported(
-                "only sh(wpkh(...)) is supported within sh(); got sh($innerName(...))"
+                "only sh(wpkh(...)) is supported within sh()"
             )
         }
         val keyText = inner.substring(openIdx + 1, inner.length - 1)

@@ -37,6 +37,8 @@ sealed class OutputDescriptor {
          * Parse any supported output descriptor. Dispatches to
          * [Descriptor.parse] or [MultisigDescriptor.parse] based on the
          * top-level wrapper.
+         *
+         * The input can be a pasted secret, so no parser error may quote any part of it.
          */
         fun parse(input: String): OutputDescriptor {
             val trimmed = input.trim()
@@ -46,9 +48,7 @@ sealed class OutputDescriptor {
             // clarity — descriptor parsing is not a hot path).
             val openIdx = trimmed.indexOf('(')
             if (openIdx <= 0) {
-                throw DescriptorException.Malformed(
-                    "expected a descriptor of the form wrapper(...), got '$trimmed'"
-                )
+                throw DescriptorException.Malformed("expected a descriptor of the form wrapper(...)")
             }
             // The trimmed input still has the #checksum suffix; we only need
             // the wrapper name, which sits before the first '('.
@@ -57,7 +57,7 @@ sealed class OutputDescriptor {
                 "wsh" -> Multisig(MultisigDescriptor.parse(trimmed))
                 "pkh", "wpkh", "sh", "tr" -> SingleKey(Descriptor.parse(trimmed))
                 else -> throw DescriptorException.Unsupported(
-                    "unknown descriptor function: $wrapper()"
+                    "unknown descriptor function; expected pkh, wpkh, sh, tr or wsh"
                 )
             }
         }

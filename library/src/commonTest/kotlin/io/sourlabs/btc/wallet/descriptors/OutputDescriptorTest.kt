@@ -10,6 +10,37 @@ import kotlin.test.assertIs
 
 class OutputDescriptorTest {
 
+    @Test
+    fun errorsDoNotQuoteTheInput() {
+        // Import fields take a paste of "whatever the user has", which can be a secret.
+        val secret = "abandon abandon about"
+        val inputs = listOf(
+            secret,
+            "$secret (my wallet)",
+            withChecksum("$secret(x)"),
+            withChecksum("wpkh($secret"),
+            withChecksum("wpkh($secret)"),
+            withChecksum("wpkh([$secret]$mainnetXpub)"),
+            withChecksum("wpkh([d34db33f/$secret]$mainnetXpub)"),
+            withChecksum("wpkh($mainnetXpub/$secret)"),
+            withChecksum("sh($secret(x))"),
+            withChecksum("wsh($secret"),
+            withChecksum("wsh($secret(x))"),
+            withChecksum("wsh(sortedmulti($secret))"),
+            withChecksum("wsh(sortedmulti($secret,$mainnetXpub))"),
+        )
+        val parsers = listOf<(String) -> Any>(
+            { OutputDescriptor.parse(it) },
+            { Descriptor.parse(it) },
+            { MultisigDescriptor.parse(it) },
+        )
+        val quoting = inputs.flatMap { input ->
+            parsers.map { parse -> assertFailsWith<DescriptorException> { parse(input) }.message!! }
+        }.filter { "aban" in it }.distinct()
+
+        assertEquals(emptyList(), quoting)
+    }
+
     private val mainnetXpub =
         "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
 
