@@ -52,6 +52,12 @@ sealed class WalletConfig {
             }
             require(gapLimit > 0) { "Gap limit must be positive" }
         }
+
+        // Prevent the data-class-generated toString() from leaking the mnemonic and
+        // passphrase into logs or crash reports when a config is printed.
+        override fun toString(): String =
+            "FromMnemonic(mnemonic=***, passphrase=***, purpose=$purpose, network=$network, " +
+                "account=$account, gapLimit=$gapLimit, confirmationsThreshold=$confirmationsThreshold)"
     }
 
     /**
@@ -102,6 +108,12 @@ sealed class WalletConfig {
             result = 31 * result + confirmationsThreshold
             return result
         }
+
+        // Prevent the data-class-generated toString() from leaking the seed into logs
+        // or crash reports: on some targets it prints the content of a ByteArray.
+        override fun toString(): String =
+            "FromSeed(seed=***, purpose=$purpose, network=$network, " +
+                "account=$account, gapLimit=$gapLimit, confirmationsThreshold=$confirmationsThreshold)"
     }
 
     /**
@@ -124,6 +136,12 @@ sealed class WalletConfig {
         init {
             require(gapLimit > 0) { "Gap limit must be positive" }
         }
+
+        // Prevent the data-class-generated toString() from leaking the private key into
+        // logs or crash reports when a config is printed.
+        override fun toString(): String =
+            "FromExtendedPrivateKey(accountExtendedPrivateKey=***, purpose=$purpose, network=$network, " +
+                "account=$account, gapLimit=$gapLimit, confirmationsThreshold=$confirmationsThreshold)"
     }
 
     /**

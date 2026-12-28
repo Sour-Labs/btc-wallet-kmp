@@ -8,7 +8,11 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ## [Unreleased]
 
-_No changes yet._
+### Security
+
+- `toString()` of `WalletConfig.FromMnemonic`, `FromSeed` and
+  `FromExtendedPrivateKey` now prints `***` for the mnemonic, passphrase, seed and
+  extended private key, so a logged config can't leak them.
 
 ## [0.7.1] - 2026-09-28
 
