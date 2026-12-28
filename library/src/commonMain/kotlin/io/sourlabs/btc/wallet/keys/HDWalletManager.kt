@@ -20,29 +20,6 @@ import io.sourlabs.btc.wallet.models.Purpose
 private const val ACCOUNT_KEY_DEPTH = 3
 
 /**
- * What an extended key's version prefix says about the key. [purpose] is null for
- * the BIP-32 prefixes (xpub, tpub, ...), which wallets export for every purpose;
- * only the SLIP-132 prefixes (ypub, zpub, ...) name one.
- */
-private class KeyVersion(val name: String, val isMainnet: Boolean, val purpose: Purpose?)
-
-// Every prefix that ExtendedPrivateKey.decode and ExtendedPublicKey.decode accept.
-private val KEY_VERSIONS = mapOf(
-    DeterministicWallet.xprv to KeyVersion("xprv", isMainnet = true, purpose = null),
-    DeterministicWallet.yprv to KeyVersion("yprv", isMainnet = true, purpose = Purpose.BIP49),
-    DeterministicWallet.zprv to KeyVersion("zprv", isMainnet = true, purpose = Purpose.BIP84),
-    DeterministicWallet.tprv to KeyVersion("tprv", isMainnet = false, purpose = null),
-    DeterministicWallet.uprv to KeyVersion("uprv", isMainnet = false, purpose = Purpose.BIP49),
-    DeterministicWallet.vprv to KeyVersion("vprv", isMainnet = false, purpose = Purpose.BIP84),
-    DeterministicWallet.xpub to KeyVersion("xpub", isMainnet = true, purpose = null),
-    DeterministicWallet.ypub to KeyVersion("ypub", isMainnet = true, purpose = Purpose.BIP49),
-    DeterministicWallet.zpub to KeyVersion("zpub", isMainnet = true, purpose = Purpose.BIP84),
-    DeterministicWallet.tpub to KeyVersion("tpub", isMainnet = false, purpose = null),
-    DeterministicWallet.upub to KeyVersion("upub", isMainnet = false, purpose = Purpose.BIP49),
-    DeterministicWallet.vpub to KeyVersion("vpub", isMainnet = false, purpose = Purpose.BIP84),
-)
-
-/**
  * Manages HD wallet key derivation using BIP32/BIP44/BIP49/BIP84/BIP86.
  *
  * Internally holds the account-level extended keys at `m/purpose'/coin'/account'`
@@ -199,10 +176,11 @@ class HDWalletManager private constructor(
          *     "m/${'$'}{purpose.value}'/${'$'}{network.coinType}'/${'$'}{account}'").encode(testnet)
          * ```
          *
-         * @throws WalletInitializationException if the key is not at account depth, or
-         *   if its version prefix contradicts [network] or [purpose] (e.g. a `tprv`
-         *   with [Network.MAINNET], or a `zprv` with [Purpose.BIP44]). `xprv` and
-         *   `tprv` are valid for every purpose.
+         * @throws WalletInitializationException if the input is not a valid extended
+         *   private key, if the key is not at account depth, or if its version prefix
+         *   contradicts [network] or [purpose] (e.g. a `tprv` with [Network.MAINNET],
+         *   or a `zprv` with [Purpose.BIP44]). `xprv` and `tprv` are valid for every
+         *   purpose.
          */
         fun fromExtendedPrivateKey(
             accountExtendedPrivateKey: String,
@@ -210,10 +188,14 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
-            val decoded = ExtendedPrivateKey.decode(accountExtendedPrivateKey)
-            val accountKey = decoded.second
+            val version = ExtendedKeyVersion.ofPrivateKey(accountExtendedPrivateKey)
+                ?: throw unsupportedPrefix("private", "xprv, yprv, zprv, tprv, uprv or vprv")
+            requireMatchingNetwork(version, accountExtendedPrivateKey, network)
+            requireMatchingPurpose(version, accountExtendedPrivateKey, purpose)
+            val accountKey = decodeKey("private") {
+                ExtendedPrivateKey.decode(accountExtendedPrivateKey).second
+            }
             requireAccountDepth(accountKey.depth, isPrivate = true, purpose, network, account)
-            requireMatchingVersion(decoded.first, purpose, network)
             return HDWalletManager(
                 accountPrivateKey = accountKey,
                 accountPublicKey = DeterministicWallet.publicKey(accountKey),
@@ -228,10 +210,11 @@ class HDWalletManager private constructor(
          * (BIP-32 depth 3). This matches the typical hardware wallet export
          * (xpub at `m/purpose'/coin'/account'`).
          *
-         * @throws WalletInitializationException if the key is not at account depth, or
-         *   if its version prefix contradicts [network] or [purpose] (e.g. a `tpub`
-         *   with [Network.MAINNET], or a `zpub` with [Purpose.BIP44]). `xpub` and
-         *   `tpub` are valid for every purpose.
+         * @throws WalletInitializationException if the input is not a valid extended
+         *   public key, if the key is not at account depth, or if its version prefix
+         *   contradicts [network] or [purpose] (e.g. a `tpub` with [Network.MAINNET],
+         *   or a `zpub` with [Purpose.BIP44]). `xpub` and `tpub` are valid for every
+         *   purpose.
          */
         fun fromExtendedPublicKey(
             extendedPublicKey: String,
@@ -239,18 +222,19 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
-            val decoded = ExtendedPublicKey.decode(extendedPublicKey)
-            val manager = watchOnly(decoded.second, purpose, network, account)
-            requireMatchingVersion(decoded.first, purpose, network)
-            return manager
+            val version = requirePublicKeyFor(network, extendedPublicKey)
+            requireMatchingPurpose(version, extendedPublicKey, purpose)
+            return watchOnly(extendedPublicKey, purpose, network, account)
         }
 
+        /** Callers check the prefix first: a descriptor's key need not match the purpose. */
         private fun watchOnly(
-            publicKey: ExtendedPublicKey,
+            extendedPublicKey: String,
             purpose: Purpose,
             network: Network,
             account: Int,
         ): HDWalletManager {
+            val publicKey = decodeKey("public") { ExtendedPublicKey.decode(extendedPublicKey).second }
             requireAccountDepth(publicKey.depth, isPrivate = false, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = null,
@@ -267,14 +251,20 @@ class HDWalletManager private constructor(
          * key picks the network, and the key origin (if present) picks the
          * account index. The wrapper decides the purpose even when the key has a
          * SLIP-132 prefix of another one, so the prefix is not checked against it.
+         *
+         * @throws WalletInitializationException if the key is not a valid extended
+         *   public key at account depth, or if its version prefix contradicts the
+         *   descriptor's network (possible only for a [Descriptor] built by hand).
          */
-        fun fromDescriptor(descriptor: Descriptor): HDWalletManager =
-            watchOnly(
-                publicKey = ExtendedPublicKey.decode(descriptor.extendedPublicKey).second,
+        fun fromDescriptor(descriptor: Descriptor): HDWalletManager {
+            requirePublicKeyFor(descriptor.network, descriptor.extendedPublicKey)
+            return watchOnly(
+                extendedPublicKey = descriptor.extendedPublicKey,
                 purpose = descriptor.purpose,
                 network = descriptor.network,
                 account = descriptor.account,
             )
+        }
 
         /**
          * Convenience: parse a descriptor string and build the corresponding
@@ -307,9 +297,11 @@ class HDWalletManager private constructor(
             }
 
         private fun fromMultisigPlaceholder(descriptor: MultisigDescriptor): HDWalletManager {
-            val firstCosigner = descriptor.keys.first().extendedPublicKey
+            val cosigners = descriptor.keys.map { it.extendedPublicKey }
+            // Addresses derive from every cosigner, so all of them must fit the network.
+            cosigners.forEach { requirePublicKeyFor(descriptor.network, it) }
             return watchOnly(
-                publicKey = ExtendedPublicKey.decode(firstCosigner).second,
+                extendedPublicKey = cosigners.first(),
                 purpose = descriptor.purpose,
                 network = descriptor.network,
                 account = descriptor.account,
@@ -333,18 +325,46 @@ class HDWalletManager private constructor(
             )
         }
 
-        private fun requireMatchingVersion(prefix: Int, purpose: Purpose, network: Network) {
-            val version = KEY_VERSIONS.getValue(prefix)
+        /** The key's version, once its prefix is known to be public and to fit [network]. */
+        private fun requirePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedKeyVersion {
+            val version = ExtendedKeyVersion.ofPublicKey(extendedPublicKey)
+                ?: throw unsupportedPrefix("public", "xpub, ypub, zpub, tpub, upub or vpub")
+            requireMatchingNetwork(version, extendedPublicKey, network)
+            return version
+        }
+
+        // The message doesn't quote the input: it can be a secret pasted by mistake.
+        private fun unsupportedPrefix(kind: String, supported: String) =
+            WalletInitializationException("Expected an extended $kind key that starts with $supported.")
+
+        /**
+         * Run [decode], and report a key that it refuses as ours. The original exception
+         * is not the cause: bitcoin-kmp quotes the whole key in its message, and a private
+         * key with one wrong character must not reach a log.
+         */
+        private inline fun <T> decodeKey(kind: String, decode: () -> T): T =
+            try {
+                decode()
+            } catch (_: Exception) {
+                throw WalletInitializationException(
+                    "The extended $kind key is not valid: it has a wrong character, length or checksum."
+                )
+            }
+
+        private fun requireMatchingNetwork(version: ExtendedKeyVersion, key: String, network: Network) {
             if (version.isMainnet != (network == Network.MAINNET)) {
                 val keyNetwork = if (version.isMainnet) "mainnet" else "test network"
                 throw WalletInitializationException(
-                    "The extended key has the $keyNetwork prefix '${version.name}', " +
+                    "The extended key has the $keyNetwork prefix '${key.take(4)}', " +
                         "but the wallet's network is $network."
                 )
             }
+        }
+
+        private fun requireMatchingPurpose(version: ExtendedKeyVersion, key: String, purpose: Purpose) {
             if (version.purpose != null && version.purpose != purpose) {
                 throw WalletInitializationException(
-                    "The extended key has the ${version.purpose} prefix '${version.name}', " +
+                    "The extended key has the ${version.purpose} prefix '${key.take(4)}', " +
                         "but the wallet's purpose is $purpose."
                 )
             }

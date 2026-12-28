@@ -132,6 +132,18 @@ The key must be at *account* depth — `m/purpose'/coin'/account'`, BIP-32 depth
 xprvs (depth 0) are rejected: deriving the account from a master could silently
 produce the wrong wallet, so callers must do that derivation themselves.
 
+The key's prefix must also agree with `network` and `purpose`, or building the wallet
+throws `WalletInitializationException`:
+
+| Prefix | `network` | `purpose` |
+|--------|-----------|-----------|
+| `xprv`, `xpub` | `MAINNET` | any |
+| `yprv`, `ypub` | `MAINNET` | `BIP49` |
+| `zprv`, `zpub` | `MAINNET` | `BIP84` |
+| `tprv`, `tpub` | any other | any |
+| `uprv`, `upub` | any other | `BIP49` |
+| `vprv`, `vpub` | any other | `BIP84` |
+
 ```kotlin
 val config = WalletConfig.FromExtendedPrivateKey(
     accountExtendedPrivateKey = "xprv9z...",  // at m/84'/0'/0' for this example
@@ -146,15 +158,12 @@ val config = WalletConfig.FromExtendedPrivateKey(
 The key must be at account depth as well — typical hardware-wallet xpub exports
 already satisfy this (Coldcard, Ledger, Trezor export at `m/purpose'/coin'/account'`).
 
-For both kinds of extended key, the version prefix must agree with `network` and
-`purpose`, or building the wallet throws `WalletInitializationException`: `x`/`y`/`z`
-keys are for mainnet and `t`/`u`/`v` keys for the test networks, `y`/`u` keys are
-for `BIP49` and `z`/`v` keys for `BIP84`. `x` and `t` keys work with every purpose.
+The prefix rule in the table above applies here too.
 
 ```kotlin
 val config = WalletConfig.WatchOnly(
-    extendedPublicKey = "zpub6rFR7...",   // account-level xpub/ypub/zpub
-    purpose = Purpose.BIP84,
+    extendedPublicKey = "zpub6rFR7...",   // account-level zpub or xpub
+    purpose = Purpose.BIP84,              // a ypub needs Purpose.BIP49
     network = Network.MAINNET,
     account = 0,
 )

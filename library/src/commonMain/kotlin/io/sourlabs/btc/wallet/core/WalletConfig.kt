@@ -112,6 +112,14 @@ sealed class WalletConfig {
      * Master xprv keys (depth 0) are rejected at construction time. If you
      * only have the master xprv, derive the account key yourself first via
      * `DeterministicWallet.derivePrivateKey(master, "m/84'/0'/0'")`.
+     *
+     * The key's prefix must agree with [network] and [purpose], defaults included,
+     * or building the wallet throws
+     * [io.sourlabs.btc.wallet.api.WalletInitializationException]:
+     *  - `xprv`: [Network.MAINNET], any purpose
+     *  - `yprv`: [Network.MAINNET] and [Purpose.BIP49]
+     *  - `zprv`: [Network.MAINNET] and [Purpose.BIP84]
+     *  - `tprv`, `uprv`, `vprv`: the same purposes, on any other network
      */
     data class FromExtendedPrivateKey(
         val accountExtendedPrivateKey: String,
@@ -127,7 +135,18 @@ sealed class WalletConfig {
     }
 
     /**
-     * Create a watch-only wallet from an extended public key (xpub/ypub/zpub/tpub).
+     * Create a watch-only wallet from an *account-level* extended public key
+     * (BIP-32 depth 3).
+     *
+     * The key's prefix must agree with [network] and [purpose], defaults included,
+     * or building the wallet throws
+     * [io.sourlabs.btc.wallet.api.WalletInitializationException]:
+     *  - `xpub`: [Network.MAINNET], any purpose
+     *  - `ypub`: [Network.MAINNET] and [Purpose.BIP49]
+     *  - `zpub`: [Network.MAINNET] and [Purpose.BIP84]
+     *  - `tpub`, `upub`, `vpub`: the same purposes, on any other network
+     *
+     * So a `ypub` needs `purpose = Purpose.BIP49`, and a `tpub` needs a test network.
      */
     data class WatchOnly(
         val extendedPublicKey: String,

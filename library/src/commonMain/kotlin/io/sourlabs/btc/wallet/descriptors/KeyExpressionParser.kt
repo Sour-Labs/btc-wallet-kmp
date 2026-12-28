@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.descriptors
 
 import io.sourlabs.btc.wallet.api.DescriptorException
+import io.sourlabs.btc.wallet.keys.ExtendedKeyVersion
 import io.sourlabs.btc.wallet.models.Network
 
 /**
@@ -18,10 +19,6 @@ import io.sourlabs.btc.wallet.models.Network
  * valid descriptor key" across single-key and multisig descriptors.
  */
 internal object KeyExpressionParser {
-
-    private val MAINNET_PREFIXES = setOf("xpub", "ypub", "zpub")
-    private val TESTNET_PREFIXES = setOf("tpub", "upub", "vpub")
-    private val SUPPORTED_XPUB_PREFIXES = MAINNET_PREFIXES + TESTNET_PREFIXES
 
     val ACCEPTED_DERIVATION_SUFFIXES = setOf(
         "",
@@ -56,12 +53,10 @@ internal object KeyExpressionParser {
         if (rest.length < 4) {
             throw DescriptorException.Malformed("missing extended public key")
         }
-        val prefix = rest.substring(0, 4)
-        if (prefix !in SUPPORTED_XPUB_PREFIXES) {
-            throw DescriptorException.Unsupported(
-                "expected an extended public key (xpub/ypub/zpub/tpub/upub/vpub); got prefix '$prefix'"
+        val version = ExtendedKeyVersion.ofPublicKey(rest)
+            ?: throw DescriptorException.Unsupported(
+                "expected an extended public key (xpub/ypub/zpub/tpub/upub/vpub); got prefix '${rest.take(4)}'"
             )
-        }
 
         val derivationStart = rest.indexOf('/', startIndex = 4)
         val xpub: String
@@ -80,7 +75,7 @@ internal object KeyExpressionParser {
             )
         }
 
-        val network = if (prefix in MAINNET_PREFIXES) Network.MAINNET else Network.TESTNET
+        val network = if (version.isMainnet) Network.MAINNET else Network.TESTNET
         return ParsedKey(origin, xpub, network, suffix)
     }
 

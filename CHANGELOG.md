@@ -8,6 +8,28 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: some saved wallets no longer open.** `BitcoinKit.builder(config).build()`
+  now throws `WalletInitializationException` for a `WalletConfig.FromExtendedPrivateKey`
+  or `WalletConfig.WatchOnly` whose key prefix contradicts `network` (e.g. a `tpub`
+  with `MAINNET`, or an `xpub` with `TESTNET`) or `purpose` (e.g. a `zpub` with
+  `BIP44`). The prefix used to be ignored, so the wallet derived addresses for a
+  network or script type that the key was not exported for. `xpub`, `xprv`, `tpub` and
+  `tprv` stay valid for every purpose, and descriptor strings are not affected.
+
+  Coins received at such a wallet's addresses are not lost. To open the same wallet
+  again, with the same addresses, keep `network`, `purpose` and `account` as they were
+  saved and re-encode the key with the neutral prefix of that network:
+
+  ```kotlin
+  val testnet = network != Network.MAINNET
+  // WatchOnly: gives an xpub or a tpub
+  DeterministicWallet.ExtendedPublicKey.decode(savedKey).second.encode(testnet)
+  // FromExtendedPrivateKey: gives an xprv or a tprv
+  DeterministicWallet.ExtendedPrivateKey.decode(savedKey).second.encode(testnet)
+  ```
+
 ### Fixed
 
 - `BitcoinKit.scanWallet` now validates the mnemonic and throws
@@ -17,12 +39,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   could end the gap-limit walk early and miss funds. It now probes the same address
   again, with backoff, and throws `ScanException` after `maxConsecutiveFailures`
   failures in a row on that address.
-- `WalletConfig.FromExtendedPrivateKey` and `WalletConfig.WatchOnly` wallets now
-  throw `WalletInitializationException` when the key's version prefix contradicts
-  `network` (e.g. a `tpub` with `MAINNET`, or an `xpub` with `TESTNET`) or `purpose`
-  (e.g. a `zpub` with `BIP44`). The prefix used to be ignored, so the wallet derived
-  addresses for the wrong network or script type. `xpub`, `xprv`, `tpub` and `tprv`
-  stay valid for every purpose, and descriptors are not affected.
+- An extended key that cannot be decoded (bad checksum, unsupported prefix such as
+  `Zpub`, private key in place of a public one) now fails with
+  `WalletInitializationException`, not with an exception of bitcoin-kmp.
 
 ## [0.7.1] - 2026-09-28
 
