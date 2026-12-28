@@ -17,6 +17,12 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   could end the gap-limit walk early and miss funds. It now probes the same address
   again, with backoff, and throws `ScanException` after `maxConsecutiveFailures`
   failures in a row on that address.
+- `WalletConfig.FromExtendedPrivateKey` and `WalletConfig.WatchOnly` wallets now
+  throw `WalletInitializationException` when the key's version prefix contradicts
+  `network` (e.g. a `tpub` with `MAINNET`, or an `xpub` with `TESTNET`) or `purpose`
+  (e.g. a `zpub` with `BIP44`). The prefix used to be ignored, so the wallet derived
+  addresses for the wrong network or script type. `xpub`, `xprv`, `tpub` and `tprv`
+  stay valid for every purpose, and descriptors are not affected.
 
 ## [0.7.1] - 2026-09-28
 

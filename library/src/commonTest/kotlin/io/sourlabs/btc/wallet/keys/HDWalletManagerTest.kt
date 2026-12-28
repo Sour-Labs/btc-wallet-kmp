@@ -3,6 +3,7 @@ package io.sourlabs.btc.wallet.keys
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.DeterministicWallet
 import io.sourlabs.btc.wallet.api.WalletInitializationException
+import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import io.sourlabs.btc.wallet.keys.SeedManager.toSeed
 import io.sourlabs.btc.wallet.models.Network
 import io.sourlabs.btc.wallet.models.Purpose
@@ -217,5 +218,96 @@ class HDWalletManagerTest {
             )
         }
         assertTrue(ex.message!!.contains("depth 3"))
+    }
+
+    /** An extended-key version: its private and public prefix, and what they stand for. */
+    private class Version(
+        val privateName: String,
+        val privatePrefix: Int,
+        val publicName: String,
+        val publicPrefix: Int,
+        val isMainnet: Boolean,
+        val purposes: Set<Purpose>,
+    )
+
+    private val versions = listOf(
+        Version(
+            "xprv", DeterministicWallet.xprv, "xpub", DeterministicWallet.xpub,
+            isMainnet = true, purposes = Purpose.entries.toSet(),
+        ),
+        Version(
+            "yprv", DeterministicWallet.yprv, "ypub", DeterministicWallet.ypub,
+            isMainnet = true, purposes = setOf(Purpose.BIP49),
+        ),
+        Version(
+            "zprv", DeterministicWallet.zprv, "zpub", DeterministicWallet.zpub,
+            isMainnet = true, purposes = setOf(Purpose.BIP84),
+        ),
+        Version(
+            "tprv", DeterministicWallet.tprv, "tpub", DeterministicWallet.tpub,
+            isMainnet = false, purposes = Purpose.entries.toSet(),
+        ),
+        Version(
+            "uprv", DeterministicWallet.uprv, "upub", DeterministicWallet.upub,
+            isMainnet = false, purposes = setOf(Purpose.BIP49),
+        ),
+        Version(
+            "vprv", DeterministicWallet.vprv, "vpub", DeterministicWallet.vpub,
+            isMainnet = false, purposes = setOf(Purpose.BIP84),
+        ),
+    )
+
+    /**
+     * Try every version with every network and purpose. [create] gets the key in the
+     * given version, and must fail exactly when the version contradicts the arguments.
+     */
+    private fun checkVersions(
+        nameOf: (Version) -> String,
+        create: (Version, Purpose, Network) -> HDWalletManager,
+    ) {
+        for (version in versions) for (network in Network.entries) for (purpose in Purpose.entries) {
+            val name = nameOf(version)
+            val label = "$name with $network and $purpose"
+            val networkMatches = version.isMainnet == (network == Network.MAINNET)
+            if (networkMatches && purpose in version.purposes) {
+                val wallet = create(version, purpose, network)
+                assertEquals(network, wallet.network, label)
+                assertEquals(purpose, wallet.purpose, label)
+            } else {
+                val ex = assertFailsWith<WalletInitializationException>(label) {
+                    create(version, purpose, network)
+                }
+                val expected = if (networkMatches) purpose.name else network.name
+                assertTrue(ex.message!!.contains("'$name'"), "$label: was ${ex.message}")
+                assertTrue(ex.message!!.contains(" is $expected."), "$label: was ${ex.message}")
+            }
+        }
+    }
+
+    @Test
+    fun fromExtendedPrivateKeyRejectsPrefixThatContradictsNetworkOrPurpose() {
+        val key = DeterministicWallet.ExtendedPrivateKey
+            .decode(accountXprvFor(Purpose.BIP84, Network.MAINNET)).second
+        checkVersions({ it.privateName }) { version, purpose, network ->
+            HDWalletManager.fromExtendedPrivateKey(key.encode(version.privatePrefix), purpose, network)
+        }
+    }
+
+    @Test
+    fun fromExtendedPublicKeyRejectsPrefixThatContradictsNetworkOrPurpose() {
+        val key = HDWalletManager.fromMnemonic(testMnemonic).accountXpub
+        checkVersions({ it.publicName }) { version, purpose, network ->
+            HDWalletManager.fromExtendedPublicKey(key.encode(version.publicPrefix), purpose, network)
+        }
+    }
+
+    @Test
+    fun fromDescriptorTakesPurposeFromWrapperNotFromKeyPrefix() {
+        val zpub = HDWalletManager.fromMnemonic(testMnemonic).accountXpub
+            .encode(DeterministicWallet.zpub)
+        val body = "pkh($zpub/0/*)"
+        val wallet = HDWalletManager.fromDescriptor("$body#${DescriptorChecksum.compute(body)}")
+        assertEquals(Purpose.BIP44, wallet.purpose)
+        assertEquals(Network.MAINNET, wallet.network)
     }
 }

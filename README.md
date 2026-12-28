@@ -146,6 +146,11 @@ val config = WalletConfig.FromExtendedPrivateKey(
 The key must be at account depth as well — typical hardware-wallet xpub exports
 already satisfy this (Coldcard, Ledger, Trezor export at `m/purpose'/coin'/account'`).
 
+For both kinds of extended key, the version prefix must agree with `network` and
+`purpose`, or building the wallet throws `WalletInitializationException`: `x`/`y`/`z`
+keys are for mainnet and `t`/`u`/`v` keys for the test networks, `y`/`u` keys are
+for `BIP49` and `z`/`v` keys for `BIP84`. `x` and `t` keys work with every purpose.
+
 ```kotlin
 val config = WalletConfig.WatchOnly(
     extendedPublicKey = "zpub6rFR7...",   // account-level xpub/ypub/zpub
