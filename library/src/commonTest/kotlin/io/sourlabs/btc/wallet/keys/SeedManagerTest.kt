@@ -140,6 +140,19 @@ class SeedManagerTest {
     }
 
     @Test
+    fun testValidateBlamesTheWordlistOrTheWordCountBeforeAWord() {
+        val badWordlist = assertFailsWith<IllegalArgumentException> {
+            validMnemonic12.validate(wordlist = emptyList())
+        }
+        assertTrue("2048" in badWordlist.message!!, badWordlist.message)
+
+        val strayToken = assertFailsWith<IllegalArgumentException> {
+            (validMnemonic12 + "straytoken").validate()
+        }
+        assertTrue("multiple of 3" in strayToken.message!!, strayToken.message)
+    }
+
+    @Test
     fun testValidateRejectsInvalidChecksum() {
         // Replace the last word to break the checksum
         val invalidMnemonic = validMnemonic12.toMutableList().apply {

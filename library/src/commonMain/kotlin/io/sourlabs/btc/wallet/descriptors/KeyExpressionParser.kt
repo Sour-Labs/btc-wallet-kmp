@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.descriptors
 
 import io.sourlabs.btc.wallet.api.DescriptorException
+import io.sourlabs.btc.wallet.keys.ExtendedKeyDecoder
 import io.sourlabs.btc.wallet.models.Network
 
 /**
@@ -9,13 +10,16 @@ import io.sourlabs.btc.wallet.models.Network
  *
  * A key expression is `[fingerprint/path]?xpub[/derivation-suffix]?` where:
  *  - the bracketed `[fingerprint/path]` key origin is optional;
- *  - the extended public key must use a recognised SLIP-132 prefix; and
+ *  - the extended public key must use a recognised SLIP-132 prefix, and decode; and
  *  - the derivation suffix is restricted to the receive-only, multipath, and
  *    BIP-389 brace-list forms (see [ACCEPTED_DERIVATION_SUFFIXES]), or absent.
  *
  * Extracted from the legacy private parser so the multisig path can reuse the
  * exact same grammar — keeping a single source of truth for "what counts as a
  * valid descriptor key" across single-key and multisig descriptors.
+ *
+ * The input can be a pasted secret, so no error here may quote any part of it. Give the
+ * position of the fault instead.
  */
 internal object KeyExpressionParser {
 
@@ -80,6 +84,10 @@ internal object KeyExpressionParser {
             )
         }
 
+        if (ExtendedKeyDecoder.publicKeyOrNull(xpub) == null) {
+            throw DescriptorException.Malformed("the extended public key does not decode; check it for typos")
+        }
+
         val network = if (prefix in MAINNET_PREFIXES) Network.MAINNET else Network.TESTNET
         return ParsedKey(origin, xpub, network, suffix)
     }
@@ -99,19 +107,19 @@ internal object KeyExpressionParser {
     }
 
     private fun parsePath(text: String): List<Descriptor.PathStep> =
-        text.split('/').map { parsePathStep(it) }
+        text.split('/').mapIndexed { index, step -> parsePathStep(step, position = index + 1) }
 
-    private fun parsePathStep(step: String): Descriptor.PathStep {
-        if (step.isEmpty()) throw DescriptorException.Malformed("empty path step in key origin")
+    private fun parsePathStep(step: String, position: Int): Descriptor.PathStep {
+        if (step.isEmpty()) throw DescriptorException.Malformed("path step $position in key origin is empty")
         val last = step.last()
         val (numberPart, hardened) = when (last) {
             '\'', 'h' -> step.dropLast(1) to true
             else -> step to false
         }
         val index = numberPart.toLongOrNull()
-            ?: throw DescriptorException.Malformed("invalid path step in key origin")
+            ?: throw DescriptorException.Malformed("path step $position in key origin is invalid")
         if (index < 0 || index > 0x7fffffffL) {
-            throw DescriptorException.Malformed("path step out of range in key origin")
+            throw DescriptorException.Malformed("path step $position in key origin is out of range")
         }
         return Descriptor.PathStep(index, hardened)
     }

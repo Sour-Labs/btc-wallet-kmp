@@ -107,7 +107,10 @@ object SeedManager {
      */
     fun List<String>.validate(wordlist: List<String> = englishWordlist) {
         // bitcoin-kmp's own check of the words quotes the unknown word, which can be a
-        // mistyped secret. So this one runs first, and gives only its position.
+        // mistyped secret. So this one runs first, and gives only its position. The two
+        // checks before it keep the documented order.
+        require(wordlist.size == 2048) { "Invalid wordlist: it must contain 2048 words, got ${wordlist.size}" }
+        require(size % 3 == 0) { "Invalid mnemonic: the word count must be a multiple of 3, got $size" }
         val unknown = indexOfFirst { it !in wordlist }
         require(unknown < 0) { "Invalid mnemonic: word ${unknown + 1} is not in the wordlist" }
         MnemonicCode.validate(mnemonics = this, wordlist = wordlist)

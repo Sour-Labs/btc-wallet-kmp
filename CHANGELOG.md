@@ -17,6 +17,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - Errors for a malformed descriptor, extended key or mnemonic no longer quote the
   input, which can be a secret that the user pasted. A malformed extended key now
   throws `WalletInitializationException`, in place of bitcoin-kmp's own exception.
+- The descriptor parsers now decode every key, so a malformed key in a descriptor throws
+  `DescriptorException.Malformed` at parse time, also for the later keys of a multisig
+  descriptor, which failed only when the wallet derived its first address.
 
 ## [0.7.1] - 2026-09-28
 

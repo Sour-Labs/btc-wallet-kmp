@@ -119,7 +119,9 @@ class WalletConfigTest {
 
     @Test
     fun watchOnlyDescriptorToStringHidesDescriptor() {
-        val body = "tr([d34db33f/86'/1'/3']tpubKey/0/*)"
+        val tpub =
+            "tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M"
+        val body = "tr([d34db33f/86'/1'/3']$tpub/0/*)"
         val config = WalletConfig.WatchOnlyDescriptor(
             descriptor = "$body#${DescriptorChecksum.compute(body)}",
             gapLimit = 7,

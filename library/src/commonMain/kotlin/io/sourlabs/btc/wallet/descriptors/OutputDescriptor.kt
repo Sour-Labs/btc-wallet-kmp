@@ -38,7 +38,8 @@ sealed class OutputDescriptor {
          * [Descriptor.parse] or [MultisigDescriptor.parse] based on the
          * top-level wrapper.
          *
-         * The input can be a pasted secret, so no parser error may quote any part of it.
+         * The input can be a pasted secret, so the errors quote no part of it, except the
+         * name of a known descriptor function.
          */
         fun parse(input: String): OutputDescriptor {
             val trimmed = input.trim()
@@ -56,8 +57,9 @@ sealed class OutputDescriptor {
             return when (wrapper) {
                 "wsh" -> Multisig(MultisigDescriptor.parse(trimmed))
                 "pkh", "wpkh", "sh", "tr" -> SingleKey(Descriptor.parse(trimmed))
-                else -> throw DescriptorException.Unsupported(
-                    "unknown descriptor function; expected pkh, wpkh, sh, tr or wsh"
+                "multi", "sortedmulti" -> throw MultisigDescriptorParser.bareMultisig(wrapper)
+                else -> throw DescriptorParser.unsupportedFunction(
+                    wrapper, expected = "pkh, wpkh, sh, tr or wsh"
                 )
             }
         }

@@ -5,6 +5,7 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.DeterministicWallet
 import fr.acinq.bitcoin.PublicKey
 import fr.acinq.bitcoin.Script
+import io.sourlabs.btc.wallet.keys.ExtendedKeyDecoder
 
 /**
  * Derive a receive / change address for a [MultisigDescriptor] at a specific
@@ -72,7 +73,7 @@ object MultisigAddressDeriver {
 
         val chainStep = if (change) 1L else 0L
         val derivedPubkeys = descriptor.keys.map { key ->
-            val parent = DeterministicWallet.ExtendedPublicKey.decode(key.extendedPublicKey).second
+            val parent = ExtendedKeyDecoder.publicKey(key.extendedPublicKey)
             val chainKey = DeterministicWallet.derivePublicKey(parent, chainStep)
             val leafKey = DeterministicWallet.derivePublicKey(chainKey, index.toLong())
             leafKey.publicKey

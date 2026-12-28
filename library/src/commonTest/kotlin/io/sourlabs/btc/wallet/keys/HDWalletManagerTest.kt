@@ -235,15 +235,19 @@ class HDWalletManagerTest {
         val traces = errors.map { it.stackTraceToString() }
         assertEquals(emptyList(), traces.filter { xprv.take(12) in it || "abandon" in it }.map { it.lines().first() })
         assertTrue(errors.all { it is WalletInitializationException }, "wrong type: $errors")
+        // The last input is a valid key of the other kind, so the error must name that case.
+        assertTrue("not a private key" in errors.last().message!!, errors.last().message)
     }
 
     @Test
     fun invalidMnemonicErrorsDoNotQuoteTheWords() {
         val badChecksum = List(12) { "abandon" }
         val badWord = testMnemonic.dropLast(1) + "secretword"
-        val traces = listOf(badChecksum, badWord).map { words ->
-            assertFailsWith<IllegalArgumentException> { HDWalletManager.fromMnemonic(words) }.stackTraceToString()
+        val errors = listOf(badChecksum, badWord).map { words ->
+            assertFailsWith<IllegalArgumentException> { HDWalletManager.fromMnemonic(words) }
         }
+        val traces = errors.map { it.stackTraceToString() }
         assertEquals(emptyList(), traces.filter { "abandon" in it || "secretword" in it })
+        assertTrue("word 12 " in errors.last().message!!, errors.last().message)
     }
 }

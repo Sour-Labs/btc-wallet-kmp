@@ -184,9 +184,7 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
-            val accountKey = decodeKey(isPrivate = true) {
-                ExtendedPrivateKey.decode(accountExtendedPrivateKey).second
-            }
+            val accountKey = ExtendedKeyDecoder.privateKey(accountExtendedPrivateKey)
             requireAccountDepth(accountKey.depth, isPrivate = true, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = accountKey,
@@ -210,9 +208,7 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
-            val publicKey = decodeKey(isPrivate = false) {
-                ExtendedPublicKey.decode(extendedPublicKey).second
-            }
+            val publicKey = ExtendedKeyDecoder.publicKey(extendedPublicKey)
             requireAccountDepth(publicKey.depth, isPrivate = false, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = null,
@@ -293,18 +289,6 @@ class HDWalletManager private constructor(
                 coinKey, DeterministicWallet.hardened(account.toLong())
             )
         }
-
-        /**
-         * bitcoin-kmp quotes the whole input in its decode errors. So this drops the
-         * original exception, also as a cause: a crash report prints the causes too.
-         */
-        private fun <T> decodeKey(isPrivate: Boolean, decode: () -> T): T =
-            try {
-                decode()
-            } catch (_: Exception) {
-                val keyKind = if (isPrivate) "extended private key" else "extended public key"
-                throw WalletInitializationException("Malformed $keyKind: it does not decode as a BIP-32 key")
-            }
 
         private fun requireAccountDepth(
             actualDepth: Int,
