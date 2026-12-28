@@ -469,7 +469,9 @@ val scanResult = BitcoinKit.scanWallet(
     network = Network.MAINNET
 )
 
-// scanResult contains detected address types and balances
+// scanResult contains detected address types and balances.
+// Throws IllegalArgumentException if the mnemonic is not valid, and
+// ScanException if the explorer keeps failing.
 ```
 
 ## Lifecycle Management
@@ -511,7 +513,7 @@ try {
 } catch (e: BroadcastException) {
     // Network broadcast failed
 } catch (e: ScanException) {
-    // Wallet restoration scan aborted after too many consecutive API failures
+    // Wallet restoration scan aborted: an address kept failing after retries
     // (only thrown by BitcoinKit.scanWallet / MultiPurposeScanner)
 } catch (e: WalletException) {
     // General wallet error
@@ -565,8 +567,8 @@ The main facade class. Key properties and methods:
 ### Static Methods
 
 ```kotlin
-BitcoinKit.generateMnemonic(wordCount = 24)  // Generate new mnemonic
-BitcoinKit.validateMnemonic(mnemonic)        // Validate mnemonic words
+SeedManager.generateMnemonicCode()           // Generate new mnemonic (24 words)
+with(SeedManager) { mnemonic.validate() }    // Validate mnemonic words
 BitcoinKit.scanWallet(mnemonic, ...)         // Scan for existing activity
 ```
 

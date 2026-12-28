@@ -21,6 +21,16 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `DescriptorException.Malformed` at parse time, also for the later keys of a multisig
   descriptor, which failed only when the wallet derived its first address.
 
+### Fixed
+
+- `BitcoinKit.scanWallet` now validates the mnemonic and throws
+  `IllegalArgumentException` when it is not a valid English BIP-39 mnemonic. A
+  mistyped seed phrase used to scan as an empty wallet.
+- `MultiPurposeScanner` no longer counts a failed probe as an empty address, which
+  could end the gap-limit walk early and miss funds. It now probes the same address
+  again, with backoff, and throws `ScanException` after `maxConsecutiveFailures`
+  failures in a row on that address.
+
 ## [0.7.1] - 2026-09-28
 
 ### Changed
