@@ -9,6 +9,7 @@ import io.sourlabs.btc.wallet.keys.HDWalletManager
 import io.sourlabs.btc.wallet.keys.HdWalletKeySource
 import io.sourlabs.btc.wallet.keys.MultisigKeySource
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
+import io.sourlabs.btc.wallet.keys.SeedManager.toSeed
 import io.sourlabs.btc.wallet.keys.WalletKeySource
 import io.sourlabs.btc.wallet.models.*
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
@@ -564,6 +565,10 @@ class BitcoinKit private constructor(
          * for the given network when [syncConfig] is null. Pass a
          * [SyncConfig.MempoolSpace], [SyncConfig.CustomApi], or an authenticated
          * Blockstream Enterprise config when those suit better.
+         *
+         * @throws IllegalArgumentException if [mnemonic] is not a valid English BIP-39
+         * mnemonic (unknown word, wrong word count or bad checksum). Nothing is scanned.
+         * @throws ScanException if an address still can't be read after several attempts.
          */
         suspend fun scanWallet(
             mnemonic: List<String>,
@@ -572,7 +577,7 @@ class BitcoinKit private constructor(
             syncConfig: SyncConfig? = null,
         ): WalletScanResult {
             log.i { "scanWallet(network=$network) started" }
-            val seed = fr.acinq.bitcoin.MnemonicCode.toSeed(mnemonic, passphrase)
+            val seed = mnemonic.toSeed(passphrase)
             val effectiveSyncConfig = syncConfig ?: SyncConfig.defaultForNetwork(network)
             val api = when (effectiveSyncConfig) {
                 is SyncConfig.BlockStream -> BlockchainExplorerApi(effectiveSyncConfig)

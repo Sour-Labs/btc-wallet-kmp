@@ -11,6 +11,9 @@ import kotlin.coroutines.cancellation.CancellationException
 
 private val log = Logger.withTag("MultiPurposeScanner")
 
+/** Pause before a failed probe is repeated; longer than the per-request retries it follows. */
+private const val PROBE_RETRY_DELAY_MS = 1_000L
+
 /**
  * Result of scanning a single purpose/address type.
  */
@@ -47,14 +50,15 @@ data class WalletScanResult(
  * Scans multiple BIP purposes to discover existing wallet funds during restoration.
  * This is essential for wallets that may have been used with different address types.
  *
- * Failure handling: each address probe (gap-limit walk) is allowed to fail up to
- * [maxConsecutiveFailures] times in a row before the scan aborts with [ScanException].
- * A partial scan result would be indistinguishable from "no activity" — callers can't
- * tell if absent funds mean "never funded" or "API was down" — so we bail loudly.
+ * Failure handling: a failed address probe never counts as an empty address. The same
+ * index is probed again, with backoff, and after [maxConsecutiveFailures] failures in a
+ * row the scan aborts with [ScanException]. A partial scan result would be
+ * indistinguishable from "no activity" — callers can't tell if absent funds mean
+ * "never funded" or "API was down" — so we bail loudly.
  *
  * Individual GET retries (transient 5xx / network blips) are already handled inside
- * [BlockchainExplorerApi.withRetry]; failures that reach this layer have already
- * burned the retry budget.
+ * [BlockchainExplorerApi]; failures that reach this layer have already burned that
+ * retry budget.
  */
 class MultiPurposeScanner(
     private val seed: ByteArray,
@@ -93,8 +97,8 @@ class MultiPurposeScanner(
 
     /**
      * Scan a specific purpose. Walks each chain to the gap limit; aborts the
-     * whole scan with [ScanException] if a chain hits [maxConsecutiveFailures]
-     * consecutive API failures.
+     * whole scan with [ScanException] if one address fails
+     * [maxConsecutiveFailures] times in a row.
      */
     suspend fun scanPurpose(
         purpose: Purpose,
@@ -140,8 +144,8 @@ class MultiPurposeScanner(
         var balance = 0L
         var txCount = 0
 
+        val maxAttempts = maxConsecutiveFailures.coerceAtLeast(1)
         var consecutiveEmpty = 0
-        var consecutiveFailures = 0
         var index = 0
 
         while (consecutiveEmpty < gapLimit) {
@@ -150,26 +154,21 @@ class MultiPurposeScanner(
             val address = addressConverter.toAddress(publicKey, scriptType)
 
             val outcome = try {
-                probeAddress(address).also { consecutiveFailures = 0 }
+                // Retries every failure, 4xx included: a 429 mid-scan clears after a pause.
+                withRetry(
+                    maxAttempts = maxAttempts,
+                    initialDelayMs = PROBE_RETRY_DELAY_MS,
+                    isRetriable = { true },
+                ) { probeAddress(address) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                consecutiveFailures++
-                if (consecutiveFailures >= maxConsecutiveFailures) {
-                    throw ScanException(
-                        "scanPurpose($purpose) aborted: $consecutiveFailures consecutive API failures " +
-                            "on $chainLabel chain at index $index. The partial scan is discarded — " +
-                            "wallet may still have funds. Retry the scan when the explorer is reachable.",
-                        cause = e,
-                    )
-                }
-                log.w(e) {
-                    "scanPurpose($purpose) $chainLabel[$index] failed " +
-                        "($consecutiveFailures/$maxConsecutiveFailures); counting as empty and continuing"
-                }
-                // Count toward gap so a persistent partial outage eventually halts the walk
-                // (capped above) rather than looping forever on alternating failure/success.
-                AddressProbe.Empty
+                throw ScanException(
+                    "scanPurpose($purpose) aborted: $maxAttempts consecutive API failures " +
+                        "on $chainLabel chain at index $index. The partial scan is discarded — " +
+                        "wallet may still have funds. Retry the scan when the explorer is reachable.",
+                    cause = e,
+                )
             }
 
             when (outcome) {
