@@ -16,11 +16,27 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   with `MAINNET`, or an `xpub` with `TESTNET`) or `purpose` (e.g. a `zpub` with
   `BIP44`). The prefix used to be ignored, so the wallet derived addresses for a
   network or script type that the key was not exported for. `xpub`, `xprv`, `tpub` and
-  `tprv` stay valid for every purpose, and descriptor strings are not affected.
+  `tprv` stay valid for every purpose.
 
-  Coins received at such a wallet's addresses are not lost. To open the same wallet
-  again, with the same addresses, keep `network`, `purpose` and `account` as they were
-  saved and re-encode the key with the neutral prefix of that network:
+  The same check runs in every call that takes such a config or key, not only in
+  `build()`:
+  - `WalletDescriptorExport.outputDescriptor(config)`
+  - `HDWalletManager.fromConfig`, `fromExtendedPrivateKey` and `fromExtendedPublicKey`
+  - `HDWalletManager.fromDescriptor` and `fromOutputDescriptor`, for a `Descriptor` or
+    `MultisigDescriptor` built by hand whose `network` contradicts a key's prefix, e.g.
+    `Descriptor.Wpkh(null, xpub, Network.REGTEST)`. The purpose is not compared here.
+    A parsed descriptor string takes its network from the prefix, so it always agrees.
+
+  **For new deposits, create the wallet again** with the `purpose` and `network` that
+  the key was exported for (e.g. `BIP49` for a `ypub`) and with new storage. The old
+  wallet's addresses are ones that the key's own wallet, such as a hardware wallet,
+  does not show or scan.
+
+  Coins received at the old addresses are not lost. To reach them and move them, open
+  the old wallet once more: keep `network`, `purpose` and `account` as they were saved
+  and re-encode the key with the neutral prefix of that network. Do not use this as a
+  migration of the saved key: a neutral prefix fits every purpose, so the library can
+  no longer detect the mismatch, and the wallet keeps giving out the old addresses.
 
   ```kotlin
   val testnet = network != Network.MAINNET
@@ -29,6 +45,17 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   // FromExtendedPrivateKey: gives an xprv or a tprv
   DeterministicWallet.ExtendedPrivateKey.decode(savedKey).second.encode(testnet)
   ```
+
+- **Breaking: an invalid extended key throws another exception type.** The calls above
+  now throw `WalletInitializationException` for a key that cannot be decoded (bad
+  checksum, unsupported prefix such as `Zpub`, private key in place of a public one).
+  They used to let bitcoin-kmp's `IllegalArgumentException` through, and
+  `WalletInitializationException` is not a subclass of it. An app that catches
+  `IllegalArgumentException` to report a mistyped key must now catch
+  `WalletInitializationException`. The new message does not quote the key.
+- **Breaking: every cosigner key of a multisig descriptor is decoded when the wallet is
+  built.** An invalid key after the first one used to pass `build()` and fail later,
+  when the first address was derived.
 
 ### Fixed
 
@@ -39,9 +66,6 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   could end the gap-limit walk early and miss funds. It now probes the same address
   again, with backoff, and throws `ScanException` after `maxConsecutiveFailures`
   failures in a row on that address.
-- An extended key that cannot be decoded (bad checksum, unsupported prefix such as
-  `Zpub`, private key in place of a public one) now fails with
-  `WalletInitializationException`, not with an exception of bitcoin-kmp.
 
 ## [0.7.1] - 2026-09-28
 

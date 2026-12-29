@@ -189,7 +189,7 @@ class HDWalletManager private constructor(
             account: Int = 0
         ): HDWalletManager {
             val version = ExtendedKeyVersion.ofPrivateKey(accountExtendedPrivateKey)
-                ?: throw unsupportedPrefix("private", "xprv, yprv, zprv, tprv, uprv or vprv")
+                ?: throw unsupportedPrefix("private", ExtendedKeyVersion.privatePrefixes)
             requireMatchingNetwork(version, accountExtendedPrivateKey, network)
             requireMatchingPurpose(version, accountExtendedPrivateKey, purpose)
             val accountKey = decodeKey("private") {
@@ -227,14 +227,14 @@ class HDWalletManager private constructor(
             return watchOnly(extendedPublicKey, purpose, network, account)
         }
 
-        /** Callers check the prefix first: a descriptor's key need not match the purpose. */
+        /** Doesn't compare the prefix with [purpose]: a descriptor's key need not match it. */
         private fun watchOnly(
             extendedPublicKey: String,
             purpose: Purpose,
             network: Network,
             account: Int,
         ): HDWalletManager {
-            val publicKey = decodeKey("public") { ExtendedPublicKey.decode(extendedPublicKey).second }
+            val publicKey = decodePublicKeyFor(network, extendedPublicKey)
             requireAccountDepth(publicKey.depth, isPrivate = false, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = null,
@@ -256,15 +256,13 @@ class HDWalletManager private constructor(
          *   public key at account depth, or if its version prefix contradicts the
          *   descriptor's network (possible only for a [Descriptor] built by hand).
          */
-        fun fromDescriptor(descriptor: Descriptor): HDWalletManager {
-            requirePublicKeyFor(descriptor.network, descriptor.extendedPublicKey)
-            return watchOnly(
+        fun fromDescriptor(descriptor: Descriptor): HDWalletManager =
+            watchOnly(
                 extendedPublicKey = descriptor.extendedPublicKey,
                 purpose = descriptor.purpose,
                 network = descriptor.network,
                 account = descriptor.account,
             )
-        }
 
         /**
          * Convenience: parse a descriptor string and build the corresponding
@@ -289,6 +287,10 @@ class HDWalletManager private constructor(
          * exists only so [BitcoinKit] can expose [network] / [purpose] /
          * [isWatchOnly] without a deeper refactor; signing paths short-circuit
          * on [isWatchOnly] before touching it.
+         *
+         * @throws WalletInitializationException as [fromDescriptor] does. For multisig,
+         *   every cosigner's key must be valid and fit the descriptor's network, but
+         *   only the first one must be at account depth.
          */
         fun fromOutputDescriptor(descriptor: OutputDescriptor): HDWalletManager =
             when (descriptor) {
@@ -298,8 +300,9 @@ class HDWalletManager private constructor(
 
         private fun fromMultisigPlaceholder(descriptor: MultisigDescriptor): HDWalletManager {
             val cosigners = descriptor.keys.map { it.extendedPublicKey }
-            // Addresses derive from every cosigner, so all of them must fit the network.
-            cosigners.forEach { requirePublicKeyFor(descriptor.network, it) }
+            // Addresses derive from every cosigner, so a bad one must fail here and not in
+            // the first sync. Its depth is free: the descriptor's path starts at the key.
+            cosigners.drop(1).forEach { decodePublicKeyFor(descriptor.network, it) }
             return watchOnly(
                 extendedPublicKey = cosigners.first(),
                 purpose = descriptor.purpose,
@@ -328,9 +331,14 @@ class HDWalletManager private constructor(
         /** The key's version, once its prefix is known to be public and to fit [network]. */
         private fun requirePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedKeyVersion {
             val version = ExtendedKeyVersion.ofPublicKey(extendedPublicKey)
-                ?: throw unsupportedPrefix("public", "xpub, ypub, zpub, tpub, upub or vpub")
+                ?: throw unsupportedPrefix("public", ExtendedKeyVersion.publicPrefixes)
             requireMatchingNetwork(version, extendedPublicKey, network)
             return version
+        }
+
+        private fun decodePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedPublicKey {
+            requirePublicKeyFor(network, extendedPublicKey)
+            return decodeKey("public") { ExtendedPublicKey.decode(extendedPublicKey).second }
         }
 
         // The message doesn't quote the input: it can be a secret pasted by mistake.

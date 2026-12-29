@@ -2,7 +2,9 @@ package io.sourlabs.btc.wallet.keys
 
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.DeterministicWallet
+import io.sourlabs.btc.wallet.api.BitcoinKit
 import io.sourlabs.btc.wallet.api.WalletInitializationException
+import io.sourlabs.btc.wallet.core.WalletConfig
 import io.sourlabs.btc.wallet.descriptors.Descriptor
 import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import io.sourlabs.btc.wallet.descriptors.MultisigDescriptor
@@ -347,10 +349,10 @@ class HDWalletManagerTest {
 
         fun check(key: String, create: (String) -> HDWalletManager) {
             val ex = assertFailsWith<WalletInitializationException>("for '$key'") { create(key) }
-            if (key.length > 4) {
-                val messages = generateSequence<Throwable>(ex) { it.cause }.map { it.message.orEmpty() }
-                assertTrue(messages.none { key in it }, "a message holds the key '$key'")
-            }
+            val messages = generateSequence<Throwable>(ex) { it.cause }.joinToString { it.message.orEmpty() }
+            // Beyond the prefix, not even a part of the key may show.
+            val leaked = key.drop(4).windowed(8).filter { it in messages }
+            assertTrue(leaked.isEmpty(), "the messages hold a part of the key: $messages")
         }
         val badPub = listOf(xprv, "", "xpub", xpub.dropLast(1), xpub.dropLast(1) + "0", words)
         for (key in multisigPub + badPub) check(key) { HDWalletManager.fromExtendedPublicKey(it) }
@@ -410,6 +412,31 @@ class HDWalletManagerTest {
         )
         assertEquals(Purpose.BIP84, wallet.purpose)
         assertEquals(Network.MAINNET, wallet.network)
+        assertTrue(wallet.isWatchOnly)
+    }
+
+    @Test
+    fun multisigRejectsAnyCosignerThatCannotBeDecoded() {
+        val valid = HDWalletManager.fromMnemonic(testMnemonic).accountXpub.encode(testnet = false)
+        val badChecksum = valid.dropLast(1) + if (valid.last() == '1') '2' else '1'
+        for (keys in listOf(listOf(valid, badChecksum), listOf(badChecksum, valid))) {
+            val body = "wsh(sortedmulti(2,${keys[0]}/0/*,${keys[1]}/0/*))"
+            val config = WalletConfig.WatchOnlyDescriptor("$body#${DescriptorChecksum.compute(body)}")
+            val ex = assertFailsWith<WalletInitializationException> { BitcoinKit.builder(config).build() }
+            assertTrue(ex.message!!.contains("checksum"), "was ${ex.message}")
+        }
+    }
+
+    /** A cosigner from m/48'/0'/0'/2' (BIP-48) is one level deeper than the first one here. */
+    @Test
+    fun multisigAcceptsLaterCosignerAtAnotherDepth() {
+        val master = DeterministicWallet.generate(ByteVector(testMnemonic.toSeed()))
+        val bip48 = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(master, "m/48'/0'/0'/2'"))
+        assertEquals(4, bip48.depth)
+        val account = HDWalletManager.fromMnemonic(testMnemonic).accountXpub
+        val wallet = multisigManager(
+            listOf(account.encode(testnet = false), bip48.encode(testnet = false)), Network.MAINNET
+        )
         assertTrue(wallet.isWatchOnly)
     }
 

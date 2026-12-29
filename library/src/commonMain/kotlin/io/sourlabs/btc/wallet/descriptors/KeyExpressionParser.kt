@@ -55,7 +55,8 @@ internal object KeyExpressionParser {
         }
         val version = ExtendedKeyVersion.ofPublicKey(rest)
             ?: throw DescriptorException.Unsupported(
-                "expected an extended public key (xpub/ypub/zpub/tpub/upub/vpub); got prefix '${rest.take(4)}'"
+                "expected an extended public key (${ExtendedKeyVersion.publicPrefixes}); " +
+                    "got prefix '${rest.take(4)}'"
             )
 
         val derivationStart = rest.indexOf('/', startIndex = 4)
