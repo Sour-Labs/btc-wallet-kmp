@@ -47,8 +47,9 @@ sealed class SyncState {
         val usedFallback: Boolean get() = warnings.any { it.failedAddresses == 0 }
 
         /**
-         * How many addresses the sync could not update. A later full sync reads them
-         * again: at the next new block, or on a refresh.
+         * How many addresses are not read, because they failed or because the full sync
+         * was cancelled or has never run. A later full sync reads them: at the next new
+         * block, or on a refresh.
          */
         val failedAddresses: Int get() = warnings.sumOf { it.failedAddresses }
     }

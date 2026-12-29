@@ -34,17 +34,18 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `SyncState.Synced`. The new `Synced.failedAddresses` gives the count, from a new
   `SyncState.Warning` in `warnings`, so an app can tell that the balance may miss funds.
   A `WalletEvent.WalletError` reports it too. The warning stays until a full sync reads
-  every address, also after a restart: `PublicKeyStorage.updateSyncState` gets a
-  `chainTxCount` of -1 for a missed address, which a custom storage must keep.
-- A full sync in which every address failed now counts as a failure: it moves on to the
-  next fallback configuration, or ends in `SyncState.Error`.
-- The chain tip is now saved, and `WalletEvent.NewBlock` emitted, when a full sync
-  finishes, not when it starts. A sync that was cancelled or failed runs again at the
-  next poll, and a start in `IncrementalOnly` with no finished full sync reports every
-  address in `failedAddresses`.
+  every address, at the next new block or on a `refresh()`. It also stays after a
+  restart: `PublicKeyStorage.updateSyncState` gets a `chainTxCount` of -1 for an address
+  that is not read yet, which a custom storage must keep.
+- A full sync in which every address failed now counts as a failure. At a start it moves
+  on to the next fallback configuration, or ends in `SyncState.Error`.
+- `failedAddresses` also counts the addresses that a cancelled full sync at a new block
+  did not reach, and every address on a start in `IncrementalOnly` with no earlier sync.
+- A `refresh()` whose caller is cancelled no longer leaves the state at `Syncing`.
 - `Synced.usedFallback` stays true for as long as the fallback is in use. A poll or a
   `refresh()` used to reset it. Warnings about addresses do not set it.
-- A `refresh()` and a poll no longer run a full sync at the same time.
+- A `refresh()` now waits for a start sync or a poll that is running, and `stop()` ends a
+  `refresh()` that runs or waits.
 
 ## [0.7.1] - 2026-09-28
 

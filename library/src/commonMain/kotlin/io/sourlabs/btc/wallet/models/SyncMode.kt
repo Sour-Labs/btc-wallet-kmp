@@ -25,7 +25,9 @@ sealed interface SyncMode {
      * wallet was synced less than a few minutes ago in the same process or
      * against persistent storage). `syncState` flips to
      * [io.sourlabs.btc.wallet.models.SyncState.Synced] immediately so callers
-     * can treat the kit as ready without waiting on a full scan.
+     * can treat the kit as ready without waiting on a full scan. Its
+     * `failedAddresses` is above 0 when the last full sync did not read every
+     * address, or when none has run on this storage.
      *
      * If polling later detects a new block, the library still falls back to a
      * full sync to catch up.

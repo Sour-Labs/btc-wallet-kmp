@@ -19,21 +19,27 @@ import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
 import io.sourlabs.btc.wallet.models.WalletEvent
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
+import io.sourlabs.btc.wallet.storage.PublicKeyStorage
 import io.sourlabs.btc.wallet.storage.WalletStorage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A full sync that could not read some addresses must not end in a clean [SyncState.Synced]. */
@@ -46,7 +52,9 @@ class SyncManagerPartialSyncTest {
 
     // What the explorer does. A 429 is not retried per request, so it fails the address at once.
     private var failingAddress: String? = null
+    private var allAddressesFail = false
     private var tipFails = false
+    private var blocksFail = false
     private var height = 100
 
     // Runs before each answer, so a test can hold a request back.
@@ -59,8 +67,9 @@ class SyncManagerPartialSyncTest {
             val body = when {
                 request.url.host == "down.test" -> null
                 request.url.host == "no-addresses.test" && path.startsWith("/address/") -> null
+                allAddressesFail && path.startsWith("/address/") -> null
                 path == "/blocks/tip/height" -> if (tipFails) null else "$height"
-                path == "/blocks" ->
+                path == "/blocks" -> if (blocksFail) null else
                     """[{"id":"b$height","height":$height,"version":1,"timestamp":1,"tx_count":1,"size":1,""" +
                         """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1,"difficulty":1}]"""
                 path == "/address/$failingAddress" -> null
@@ -101,6 +110,39 @@ class SyncManagerPartialSyncTest {
 
     private suspend fun SyncManager.awaitSynced() =
         assertIs<SyncState.Synced>(syncState.first { it is SyncState.Synced || it is SyncState.Error })
+
+    /** Holds the [n]th address request from now on, until [release] completes. */
+    private inner class HeldAddress(n: Int) {
+        val reached = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var fullSyncs = 0
+        private var addresses = 0
+
+        init {
+            onRequest = { path ->
+                if (path == "/blocks") fullSyncs++
+                if (path.startsWith("/address/") && ++addresses == n) {
+                    reached.complete(Unit)
+                    release.await()
+                }
+            }
+        }
+    }
+
+    /** A storage that cannot hold the -1 of an unread address. */
+    private class StorageWithoutUnreadMark(
+        private val throws: Boolean,
+        private val inner: WalletStorage = InMemoryWalletStorage(),
+    ) : WalletStorage by inner {
+        override val publicKeyStorage = object : PublicKeyStorage by inner.publicKeyStorage {
+            override suspend fun updateSyncState(
+                path: String, chainTxCount: Int, mempoolTxCount: Int, chainTipTxid: String?
+            ) {
+                check(!throws || chainTxCount >= 0) { "CHECK constraint failed" }
+                inner.publicKeyStorage.updateSyncState(path, maxOf(0, chainTxCount), mempoolTxCount, chainTipTxid)
+            }
+        }
+    }
 
     @Test
     fun aFailedAddressIsCountedInAWarning() = runTest {
@@ -163,31 +205,175 @@ class SyncManagerPartialSyncTest {
         storage.clearAll()
         val third = manager(storage = storage)
         third.start(backgroundScope, SyncMode.IncrementalOnly)
-        assertEquals(4, third.awaitSynced().failedAddresses)
+        val neverSynced = third.awaitSynced().warnings.single()
+        assertEquals(4, neverSynced.failedAddresses)
+        assertEquals("No full sync has run yet: 4 addresses not read", neverSynced.message)
         third.stop()
     }
 
     @Test
     fun aCancelledFirstSyncIsNotReportedAsComplete() = runTest {
-        val manager = manager()
+        val storage = InMemoryWalletStorage()
+        val manager = manager(storage = storage)
         failingAddress = null
-        val reached = CompletableDeferred<Unit>()
-        var addresses = 0
-        onRequest = { path ->
-            if (path.startsWith("/address/") && ++addresses == 3) {
-                reached.complete(Unit)
-                awaitCancellation()
-            }
-        }
+        val third = HeldAddress(3)
         manager.start(backgroundScope, SyncMode.Continuous)
-        reached.await()
+        third.reached.await()
+        // The coins that the sync has stored so far need the tip for their confirmations.
+        assertEquals(100, storage.blockInfoStorage.getLastBlockInfo()?.height)
         manager.stop()
         onRequest = {}
 
         manager.start(backgroundScope, SyncMode.IncrementalOnly)
-        assertEquals(4, manager.awaitSynced().failedAddresses)
-        // The next poll runs the full sync again, with no new block.
+        assertEquals(2, manager.awaitSynced().failedAddresses, "two of the four were read")
+        height++
         manager.syncState.first { it is SyncState.Synced && it.failedAddresses == 0 }
+        manager.stop()
+    }
+
+    @Test
+    fun aPollAfterARefreshThatReadNothingKeepsTheWarning() = runTest {
+        val manager = manager()
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        assertEquals(0, manager.awaitSynced().failedAddresses)
+
+        allAddressesFail = true
+        manager.refresh()
+        // The poll that recovers has no new block, so it reads no address.
+        val recovered = manager.syncState.first { it is SyncState.Synced } as SyncState.Synced
+        assertEquals(4, recovered.failedAddresses)
+        manager.stop()
+    }
+
+    @Test
+    fun aStorageThatLosesTheUnreadMarkStillGivesTheWarning() = runTest {
+        for (throws in listOf(false, true)) {
+            val manager = manager(storage = StorageWithoutUnreadMark(throws))
+            manager.start(backgroundScope, SyncMode.Continuous)
+            assertEquals(1, manager.awaitSynced().failedAddresses, "throws=$throws")
+
+            tipFails = true
+            manager.syncState.first { it is SyncState.Error }
+            tipFails = false
+            val recovered = manager.syncState.first { it is SyncState.Synced } as SyncState.Synced
+            assertEquals(1, recovered.failedAddresses, "after a poll, throws=$throws")
+            manager.stop()
+        }
+    }
+
+    @Test
+    fun aNewBlockSyncWhoseFailureIsToleratedGoesBackToSynced() = runTest {
+        val manager = manager()
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        val before = manager.awaitSynced()
+
+        // The explorer refuses the block, so nothing changed: the same state is back.
+        blocksFail = true
+        height++
+        manager.syncState.first { it is SyncState.Syncing }
+        assertEquals<SyncState>(before, manager.syncState.first { it !is SyncState.Syncing })
+        // The second failure in a row shows.
+        manager.syncState.first { it is SyncState.Error }
+        blocksFail = false
+        manager.syncState.first { it is SyncState.Synced }
+
+        // It refuses each address of a new block: the old sync time, but not a clean state.
+        val beforeAddresses = manager.awaitSynced()
+        allAddressesFail = true
+        height++
+        manager.syncState.first { it is SyncState.Syncing }
+        val after = assertIs<SyncState.Synced>(manager.syncState.first { it !is SyncState.Syncing })
+        assertEquals(beforeAddresses.lastSyncTime, after.lastSyncTime)
+        assertEquals(4, after.failedAddresses)
+        manager.stop()
+    }
+
+    @Test
+    fun aCancelledRefreshGoesBackToSynced() = runTest {
+        val manager = manager()
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        val before = manager.awaitSynced()
+
+        suspend fun cancelRefreshAtThirdAddress() {
+            val third = HeldAddress(3)
+            val refresh = launch { manager.refresh() }
+            third.reached.await()
+            assertIs<SyncState.Syncing>(manager.syncState.value)
+            refresh.cancelAndJoin()
+        }
+        cancelRefreshAtThirdAddress()
+        assertEquals<SyncState>(before, manager.syncState.value)
+        manager.stop()
+
+        // At a new block, the addresses that it did not reach count as unread.
+        onRequest = {}
+        manager.start(backgroundScope, SyncMode.Continuous)
+        manager.awaitSynced()
+        height++
+        cancelRefreshAtThirdAddress()
+        assertEquals(2, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        manager.stop()
+    }
+
+    @Test
+    fun aRefreshThatWaitsForAOneShotSyncKeepsItsResult() = runTest {
+        val manager = manager()
+        failingAddress = null
+        val first = HeldAddress(1)
+        manager.start(backgroundScope, SyncMode.OneShot)
+        first.reached.await()
+        val refresh = launch(start = CoroutineStart.UNDISPATCHED) { manager.refresh() }
+        first.release.complete(Unit)
+        refresh.join()
+
+        assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals(1, first.fullSyncs)
+    }
+
+    @Test
+    fun stopEndsTheRefreshesThatRunOrWait() = runTest {
+        val manager = manager()
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        manager.awaitSynced()
+
+        val first = HeldAddress(1)
+        val running = launch { manager.refresh() }
+        first.reached.await()
+        val waiting = launch(start = CoroutineStart.UNDISPATCHED) { manager.refresh() }
+        manager.stop()
+        val stopped = manager.syncState.value
+        assertFalse(stopped is SyncState.Syncing, "$stopped")
+
+        running.join()
+        waiting.join()
+        assertEquals(1, first.fullSyncs)
+        assertEquals(stopped, manager.syncState.value)
+    }
+
+    @Test
+    fun aRefreshDoesNotRunBetweenAConfigAndItsFallback() = runTest {
+        val manager = manager("no-addresses.test", "up.test")
+        failingAddress = null
+        val states = mutableListOf<SyncState>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            manager.events.filterIsInstance<WalletEvent.SyncStateChanged>().collect { states += it.state }
+        }
+        val first = HeldAddress(1)
+        manager.start(backgroundScope, SyncMode.Continuous)
+        first.reached.await()
+        val refresh = launch(start = CoroutineStart.UNDISPATCHED) { manager.refresh() }
+        // Real time, in which a refresh that does not wait would fail on the first config.
+        withContext(Dispatchers.Default) { delay(200) }
+        first.release.complete(Unit)
+        refresh.join()
+
+        assertTrue(manager.awaitSynced().usedFallback)
+        assertEquals(3, first.fullSyncs)
+        assertTrue(states.none { it is SyncState.Error }, "$states")
         manager.stop()
     }
 
@@ -257,8 +443,9 @@ class SyncManagerPartialSyncTest {
 
         firstPoll.await()
         failingAddress = missed
-        manager.refresh()
+        val refresh = launch(start = CoroutineStart.UNDISPATCHED) { manager.refresh() }
         failFirstPoll.complete(Unit)
+        refresh.join()
         secondPoll.await()
         assertEquals(1, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
         manager.stop()
@@ -272,22 +459,42 @@ class SyncManagerPartialSyncTest {
         manager.awaitSynced()
 
         val pollSyncing = CompletableDeferred<Unit>()
+        val refreshSyncing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var fullSyncs = 0
         onRequest = { path ->
-            if (path == "/blocks") fullSyncs++
+            if (path == "/blocks" && ++fullSyncs == 2) refreshSyncing.complete(Unit)
             if (path.startsWith("/address/") && pollSyncing.complete(Unit)) release.await()
         }
         height++
         pollSyncing.await()
         val refresh = launch { manager.refresh() }
-        delay(1_000)
-        assertFalse(refresh.isCompleted)
-        assertEquals(1, fullSyncs, "the refresh must not start its own sync yet")
+        // Real time: the engine answers on its own dispatcher, which virtual time skips.
+        val overlap = withContext(Dispatchers.Default) { withTimeoutOrNull(500) { refreshSyncing.await() } }
+        assertNull(overlap, "the refresh must not start its own sync yet")
 
         release.complete(Unit)
         refresh.join()
         assertEquals(2, fullSyncs)
+        manager.stop()
+    }
+
+    @Test
+    fun aPollDoesNotRepeatTheSyncOfTheRefreshThatItWaitedFor() = runTest {
+        val manager = manager()
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        manager.awaitSynced()
+
+        val first = HeldAddress(1)
+        height++
+        val refresh = launch { manager.refresh() }
+        first.reached.await()
+        delay(60_000) // Polls come due while the refresh runs.
+        first.release.complete(Unit)
+        refresh.join()
+        delay(300_000)
+        assertEquals(1, first.fullSyncs)
         manager.stop()
     }
 
