@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
+import io.ktor.client.HttpClient
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -12,6 +13,8 @@ import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 // Esplora returns up to 25 confirmed txs per /address/{addr}/txs/chain page.
@@ -30,19 +33,38 @@ private const val MAX_CHAIN_PAGES = 200
 // are exhausted.
 private const val INCREMENTAL_FAILURE_TOLERANCE = 2
 
+// Stored as a key's lastSyncedChainTxCount while its address is not read at the stored
+// tip. No real count equals it, so the next full sync always reads that address in full.
+private const val UNREAD_TX_COUNT = -1
+
 private val log = Logger.withTag("SyncManager")
 
 /**
  * Manages wallet synchronization with the blockchain.
  */
-class SyncManager(
+class SyncManager internal constructor(
     private val publicKeyManager: PublicKeyManager,
     private val addressConverter: AddressConverter,
     private val transactionStorage: TransactionStorage,
     private val utxoStorage: UnspentOutputStorage,
     private val blockInfoStorage: BlockInfoStorage,
-    private val syncConfigs: List<SyncConfig>
+    private val syncConfigs: List<SyncConfig>,
+    // For tests. Null makes BlockchainExplorerApi build its own client. A factory,
+    // because each explorer closes its client.
+    private val newHttpClient: () -> HttpClient?
 ) {
+    constructor(
+        publicKeyManager: PublicKeyManager,
+        addressConverter: AddressConverter,
+        transactionStorage: TransactionStorage,
+        utxoStorage: UnspentOutputStorage,
+        blockInfoStorage: BlockInfoStorage,
+        syncConfigs: List<SyncConfig>
+    ) : this(
+        publicKeyManager, addressConverter, transactionStorage, utxoStorage, blockInfoStorage, syncConfigs,
+        newHttpClient = { null }
+    )
+
     init {
         require(syncConfigs.isNotEmpty()) { "At least one SyncConfig must be provided" }
     }
@@ -70,6 +92,26 @@ class SyncManager(
     // INCREMENTAL_FAILURE_TOLERANCE. Reset to 0 on any clean poll and on start().
     private var consecutiveIncrementalFailures = 0
 
+    // The configs that failed before activeSyncConfig took over. Every Synced
+    // carries them for as long as that fallback is in use.
+    private var fallbackWarnings: List<SyncState.Warning> = emptyList()
+
+    // One error for each address that the last full sync of this run could not read.
+    // Storage has the same count, unless a custom PublicKeyStorage lost it.
+    private var addressErrors: List<Exception> = emptyList()
+
+    // True when storage failed while restoreState() counted the unread addresses, so the
+    // warnings of the current Synced can miss some. The next clean poll counts them again.
+    private var warningsOutdated = false
+
+    // Held by the start sync with all its fallbacks, by each poll and by each refresh(),
+    // for all that they do to the state and the client. So none of them sees or changes
+    // the half-done work of another.
+    private val syncMutex = Mutex()
+
+    // Parent of the running and waiting refresh() calls, so that stop() can end them.
+    private val refreshes = SupervisorJob()
+
     private val baseUrl: String
         get() = when (val config = activeSyncConfig) {
             is SyncConfig.MempoolSpace -> config.baseUrl
@@ -78,8 +120,8 @@ class SyncManager(
         }
 
     private fun buildApi(): BlockchainExplorerApi = when (val config = activeSyncConfig) {
-        is SyncConfig.BlockStream -> BlockchainExplorerApi(config)
-        else -> BlockchainExplorerApi(baseUrl)
+        is SyncConfig.BlockStream -> BlockchainExplorerApi(config, newHttpClient())
+        else -> BlockchainExplorerApi(baseUrl, newHttpClient())
     }
 
     private val pollingInterval: Long
@@ -111,27 +153,30 @@ class SyncManager(
         // immediately on a restart, before the new sync has had a chance to run.
         _syncState.value = SyncState.NotSynced
         consecutiveIncrementalFailures = 0
+        addressErrors = emptyList()
 
         syncJob = scope.launch {
             try {
                 when (mode) {
                     SyncMode.OneShot, SyncMode.Continuous -> {
-                        val lastError = tryStartWithFallbacks()
-                        if (lastError != null) {
-                            log.e(lastError) { "Sync failed across all configured sync configs" }
-                            _syncState.value = SyncState.Error(lastError.message ?: "Sync failed", lastError)
-                            _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
-                            _events.emit(WalletEvent.WalletError(lastError.message ?: "Sync failed", lastError))
+                        val succeeded = syncMutex.withLock {
+                            val lastError = tryStartWithFallbacks()
+                            if (lastError != null) {
+                                log.e(lastError) { "Sync failed across all configured sync configs" }
+                                _syncState.value = SyncState.Error(lastError.message ?: "Sync failed", lastError)
+                                _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                                _events.emit(WalletEvent.WalletError(lastError.message ?: "Sync failed", lastError))
+                            }
+                            if (mode == SyncMode.OneShot) {
+                                // No polling follows, so release the HTTP client eagerly instead of
+                                // holding it open until the caller remembers to call stop().
+                                log.d { "OneShot complete, releasing HTTP client" }
+                                api?.close()
+                                api = null
+                            }
+                            lastError == null
                         }
-                        if (mode == SyncMode.OneShot) {
-                            // No polling follows, so release the HTTP client eagerly instead of
-                            // holding it open until the caller remembers to call stop().
-                            log.d { "OneShot complete, releasing HTTP client" }
-                            api?.close()
-                            api = null
-                            return@launch
-                        }
-                        if (lastError != null) return@launch
+                        if (mode == SyncMode.OneShot || !succeeded) return@launch
                         log.i { "Entering poll loop (intervalMs=$pollingInterval)" }
                         pollLoop()
                     }
@@ -141,12 +186,19 @@ class SyncManager(
                         // established by a previous Continuous/OneShot sync) without doing
                         // a full scan, mark the kit Synced immediately, then start polling.
                         log.i { "IncrementalOnly: skipping full sync, marking Synced and polling" }
-                        api?.close()
-                        api = buildApi()
-
-                        val syncTime = Clock.System.now().toEpochMilliseconds()
-                        _syncState.value = SyncState.Synced(syncTime)
-                        _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                        syncMutex.withLock {
+                            api?.close()
+                            api = buildApi()
+                            try {
+                                setSynced()
+                            } catch (e: Exception) {
+                                currentCoroutineContext().ensureActive()
+                                // Storage failed. Say so, but poll: a clean poll sets Synced.
+                                log.w(e) { "IncrementalOnly: could not read storage, polling anyway" }
+                                _syncState.value = SyncState.Error(e.message ?: "Sync failed", e)
+                                _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                            }
+                        }
 
                         pollLoop()
                     }
@@ -184,7 +236,7 @@ class SyncManager(
     private suspend fun CoroutineScope.pollLoop() {
         while (isActive) {
             delay(pollingInterval)
-            performIncrementalSync()
+            syncMutex.withLock { performIncrementalSync() }
         }
     }
 
@@ -199,11 +251,12 @@ class SyncManager(
             val configName = config::class.simpleName ?: "Unknown"
             log.i { "Trying sync config ${index + 1}/${syncConfigs.size}: $configName" }
             activeSyncConfig = config
+            fallbackWarnings = warnings.toList()
             api?.close()
             api = buildApi()
 
             try {
-                performFullSync(warnings)
+                performFullSync()
                 log.i { "Sync succeeded with $configName" }
                 return null // success
             } catch (e: CancellationException) {
@@ -236,9 +289,10 @@ class SyncManager(
     }
 
     /**
-     * Stop synchronization. Suspends until the sync coroutine has actually exited,
-     * so callers that immediately follow `stop()` with state mutations (e.g.
-     * `clearData()` wiping storage) don't race against an in-flight sync write.
+     * Stop synchronization, and end each [refresh] that runs or waits. Suspends
+     * until the sync coroutine and those calls have actually exited, so callers
+     * that immediately follow `stop()` with state mutations (e.g. `clearData()`
+     * wiping storage) don't race against an in-flight sync write.
      */
     suspend fun stop() {
         log.i { "stop()" }
@@ -246,16 +300,44 @@ class SyncManager(
         syncJob = null
         api?.close()
         api = null
+        refreshes.cancelChildren()
+        refreshes.children.forEach { it.join() }
     }
 
     /**
-     * Trigger a manual refresh.
+     * Trigger a manual refresh, after any sync that is running. Like
+     * [getRawTransaction], it needs a running sync: without one it ends in
+     * [SyncState.Error]. To sync again after a [SyncMode.OneShot] sync, call [stop]
+     * and then [start]. When the sync ends or [stop] is called while this waits, it
+     * returns and leaves the state as it is.
      */
     suspend fun refresh() {
         log.i { "refresh() — forcing full sync" }
+        val hadSync = api != null || syncJob?.isActive == true
+        val work = CoroutineScope(currentCoroutineContext() + refreshes).launch {
+            syncMutex.withLock {
+                if (api == null && hadSync) {
+                    log.i { "refresh(): the sync ended before it could start, skipping" }
+                } else {
+                    refreshLocked()
+                }
+            }
+        }
+        try {
+            work.join()
+        } catch (e: CancellationException) {
+            // The caller was cancelled. Its Job is not the parent of the work.
+            withContext(NonCancellable) { work.cancelAndJoin() }
+            throw e
+        }
+    }
+
+    private suspend fun refreshLocked() {
+        val stateBefore = _syncState.value
         try {
             performFullSync()
         } catch (e: CancellationException) {
+            withContext(NonCancellable) { restoreState(stateBefore) }
             throw e
         } catch (e: Exception) {
             log.e(e) { "refresh() failed" }
@@ -329,7 +411,8 @@ class SyncManager(
         }
     }
 
-    private suspend fun performFullSync(warnings: List<SyncState.Warning> = emptyList()) {
+    /** Run one full sync. The caller holds [syncMutex]. */
+    private suspend fun performFullSync() {
         val currentApi = api ?: throw IllegalStateException("API not initialized")
 
         val startMs = Clock.System.now().toEpochMilliseconds()
@@ -348,8 +431,6 @@ class SyncManager(
             hash = tip.id,
             timestamp = tip.timestamp
         )
-        blockInfoStorage.saveBlockInfo(blockInfo)
-        _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
 
         // Get all addresses to sync
         val externalKeys = publicKeyManager.getExternalPublicKeys()
@@ -358,8 +439,19 @@ class SyncManager(
 
         val totalAddresses = allKeys.size
         log.i { "Full sync: syncing $totalAddresses addresses (${externalKeys.size} external + ${internalKeys.size} internal)" }
+
+        // At a new tip, no address is read yet. Say so in storage before the tip is
+        // saved, so that a sync that is cancelled or killed halfway still shows. The
+        // loop compares with the counts in allKeys, so the delta fetch still works.
+        if (blockInfoStorage.getLastBlockInfo()?.hash != tip.id) {
+            allKeys.forEach { markUnread(it) }
+        }
+        // Saved before the loop: confirmations need it for the UTXOs that the loop stores.
+        blockInfoStorage.saveBlockInfo(blockInfo)
+        _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
+
         var processed = 0
-        var errors = 0
+        val errors = mutableListOf<Exception>()
 
         // Sync each address
         for (key in allKeys) {
@@ -375,24 +467,113 @@ class SyncManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errors++
+                errors += e
                 log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
+                markUnread(key)
             }
 
             processed++
         }
 
-        val syncTime = Clock.System.now().toEpochMilliseconds()
-        _syncState.value = SyncState.Synced(syncTime, warnings)
-        _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+        addressErrors = errors
+
+        // Nothing was read, so this config failed: let the caller try a fallback or
+        // report the error.
+        if (errors.isNotEmpty() && errors.size == totalAddresses) {
+            throw IllegalStateException(
+                "All $totalAddresses addresses failed to sync: ${errors.first().message}", errors.first()
+            )
+        }
+
+        val synced = setSynced()
+        synced.warnings.lastOrNull { it.failedAddresses > 0 }?.let {
+            _events.emit(WalletEvent.WalletError(it.message, it.cause))
+        }
 
         // Emit balance update
         val balance = calculateBalance()
         _events.emit(WalletEvent.BalanceUpdated(balance))
         log.i {
-            "Full sync: completed in ${syncTime - startMs}ms " +
-                "(errors=$errors, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
+            "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
+                "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
         }
+    }
+
+    /** Record that the address of [key] is not read at the stored tip. */
+    private suspend fun markUnread(key: WalletPublicKey) {
+        try {
+            publicKeyManager.recordSyncState(
+                path = key.path,
+                chainTxCount = UNREAD_TX_COUNT,
+                mempoolTxCount = key.lastSyncedMempoolTxCount,
+                chainTipTxid = key.lastSyncedChainTipTxid
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A custom storage may refuse a negative count. That must not stop the
+            // sync: addressErrors still has the failures of this run.
+            log.w(e) { "Could not mark ${key.path} as unread" }
+        }
+    }
+
+    /** Set and emit [SyncState.Synced], and return it. */
+    private suspend fun setSynced(): SyncState.Synced {
+        val synced = SyncState.Synced(Clock.System.now().toEpochMilliseconds(), currentWarnings())
+        warningsOutdated = false
+        _syncState.value = synced
+        _events.emit(WalletEvent.SyncStateChanged(synced))
+        return synced
+    }
+
+    /**
+     * Go back from Syncing to [stateBefore], after a full sync that was cancelled or
+     * whose failure is tolerated. The warnings are new: that sync may have saved a
+     * new tip and missed addresses. When storage cannot give them now, the old ones
+     * stay until the next poll: a failure here must not end the poll loop.
+     */
+    private suspend fun restoreState(stateBefore: SyncState) {
+        if (_syncState.value !is SyncState.Syncing) return
+        val restored = if (stateBefore is SyncState.Synced) {
+            try {
+                stateBefore.copy(warnings = currentWarnings())
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                log.w(e) { "Could not read the sync warnings; keeping the old ones until the next poll" }
+                warningsOutdated = true
+                stateBefore
+            }
+        } else {
+            stateBefore
+        }
+        _syncState.value = restored
+        _events.emit(WalletEvent.SyncStateChanged(restored))
+    }
+
+    /**
+     * The fallback warnings, and one about the addresses whose stored data is
+     * incomplete, if any. That count comes from storage too, so it also holds for a
+     * start in IncrementalOnly, which does not read the addresses.
+     */
+    private suspend fun currentWarnings(): List<SyncState.Warning> {
+        val keys = publicKeyManager.getAllPublicKeys()
+        val neverSynced = blockInfoStorage.getLastBlockInfo() == null
+        val unread = if (neverSynced) {
+            keys.size
+        } else {
+            maxOf(addressErrors.size, keys.count { it.lastSyncedChainTxCount == UNREAD_TX_COUNT })
+        }
+        if (unread == 0) return fallbackWarnings
+        return fallbackWarnings + SyncState.Warning(
+            configName = activeSyncConfig::class.simpleName ?: "Unknown",
+            message = if (neverSynced) {
+                "No full sync has run yet: $unread addresses not read"
+            } else {
+                "$unread of ${keys.size} addresses failed to sync"
+            },
+            cause = addressErrors.firstOrNull(),
+            failedAddresses = unread
+        )
     }
 
     /**
@@ -437,6 +618,8 @@ class SyncManager(
             utxoStorage.getUtxosForKey(key.path).isNotEmpty()
         if (!chainChanged && !mempoolChanged && curMempool == 0 && !hasStaleUtxos) {
             log.d { "syncAddress $address: unchanged (chain=$curChain, mempool=$curMempool), fast path" }
+            // Storage can hold UNREAD_TX_COUNT for this key since the sync started.
+            publicKeyManager.recordSyncState(key.path, curChain, curMempool, prevTip)
             return
         }
         log.d {
@@ -521,14 +704,9 @@ class SyncManager(
         )
     }
 
+    /** Run one poll. The caller holds [syncMutex]. */
     private suspend fun performIncrementalSync() {
         val currentApi = api ?: return
-
-        // Snapshot the pre-poll state so a tolerated failure can roll back any
-        // intermediate Syncing flip. A new-block poll calls performFullSync(),
-        // which sets Syncing(0.0) up front; if that then throws and we tolerate
-        // it, without this rollback the indicator would stay stuck mid-sync
-        // instead of resting on the last good (Synced) state.
         val stateBeforePoll = _syncState.value
 
         try {
@@ -549,11 +727,15 @@ class SyncManager(
                 checkUnconfirmedTransactions()
 
                 // Restore synced state if we recovered from a transient error
-                if (_syncState.value is SyncState.Error) {
+                val state = _syncState.value
+                if (state is SyncState.Error) {
                     log.i { "Incremental sync: recovered from prior error, state → Synced" }
-                    val syncTime = Clock.System.now().toEpochMilliseconds()
-                    _syncState.value = SyncState.Synced(syncTime)
-                    _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                    setSynced()
+                } else if (warningsOutdated && state is SyncState.Synced) {
+                    val updated = state.copy(warnings = currentWarnings())
+                    warningsOutdated = false
+                    _syncState.value = updated
+                    _events.emit(WalletEvent.SyncStateChanged(updated))
                 }
             }
             // Clean poll — clear any transient-failure streak so the next blip
@@ -573,15 +755,11 @@ class SyncManager(
                 _events.emit(WalletEvent.WalletError(e.message ?: "Sync failed", e))
             } else {
                 // Tolerate isolated poll failures so a healthy wallet doesn't
-                // flicker to an error state between successful polls. Roll back
-                // any intermediate Syncing flip (a new-block performFullSync that
-                // failed) to the pre-poll state so the indicator rests on the
-                // last good state. The next poll either recovers (resetting the
-                // streak) or pushes us past the tolerance threshold.
-                if (_syncState.value != stateBeforePoll) {
-                    _syncState.value = stateBeforePoll
-                    _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
-                }
+                // flicker to an error state between successful polls. A new-block
+                // full sync that failed has left the state at Syncing, so go back
+                // to the last good state. The next poll either recovers (resetting
+                // the streak) or pushes us past the tolerance threshold.
+                restoreState(stateBeforePoll)
                 log.w(e) {
                     "Incremental sync failed $consecutiveIncrementalFailures time(s) " +
                         "(tolerance $INCREMENTAL_FAILURE_TOLERANCE); tolerating, keeping last state"
