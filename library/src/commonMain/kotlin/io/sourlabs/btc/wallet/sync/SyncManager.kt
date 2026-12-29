@@ -371,10 +371,12 @@ class SyncManager internal constructor(
         blockInfoStorage.saveBlockInfo(blockInfo)
         _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
 
-        // Sync each address. A used address extends the gap, which derives new keys,
-        // so repeat with only the new keys until a pass derives none.
+        // Probe each address first. A used address extends the gap, which derives new
+        // keys, so repeat with only the new keys until a pass derives none. The
+        // transactions are read after that, when the wallet knows all of its keys:
+        // the amount of a transaction is computed once, from the keys known then.
         val seenPaths = mutableSetOf<String>()
-        var processed = 0
+        val probed = mutableListOf<Pair<WalletPublicKey, AddressResponse>>()
         var errors = 0
         var passes = 0
         while (true) {
@@ -387,32 +389,56 @@ class SyncManager internal constructor(
                 break
             }
             passes++
+            val probedBefore = seenPaths.size
             newKeys.mapTo(seenPaths) { it.path }
 
             val totalAddresses = seenPaths.size
             log.i {
-                "Full sync: pass $passes, syncing ${newKeys.size} addresses " +
+                "Full sync: pass $passes, probing ${newKeys.size} addresses " +
                     "(${externalKeys.size} external + ${internalKeys.size} internal)"
             }
 
-            for (key in newKeys) {
+            for ((i, key) in newKeys.withIndex()) {
                 val address = addressConverter.toAddress(key)
+                val done = probedBefore + i
 
+                // Probing is the first half of the progress.
                 _syncState.value = SyncState.Syncing(
-                    progress = processed.toDouble() / totalAddresses,
-                    description = "Syncing address ${processed + 1}/$totalAddresses"
+                    progress = done / (2.0 * totalAddresses),
+                    description = "Checking address ${done + 1}/$totalAddresses"
                 )
 
                 try {
-                    syncAddress(currentApi, key, address, blockHeight)
+                    val addressInfo = currentApi.getAddress(address)
+                    if (!key.isUsed && addressInfo.chainStats.txCount + addressInfo.mempoolStats.txCount > 0) {
+                        publicKeyManager.markAsUsed(key.path)
+                    }
+                    probed += key to addressInfo
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     errors++
-                    log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
+                    log.w(e) { "Address probe failed for $address (${key.path}); continuing" }
                 }
+            }
+        }
 
-                processed++
+        for ((i, entry) in probed.withIndex()) {
+            val (key, addressInfo) = entry
+            val address = addressConverter.toAddress(key)
+
+            _syncState.value = SyncState.Syncing(
+                progress = 0.5 + i / (2.0 * probed.size),
+                description = "Syncing address ${i + 1}/${probed.size}"
+            )
+
+            try {
+                syncAddress(currentApi, key, address, addressInfo, blockHeight)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errors++
+                log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
             }
         }
 
@@ -432,8 +458,8 @@ class SyncManager internal constructor(
     /**
      * Sync a single address using the delta-fetch algorithm:
      *
-     * 1. Probe with /address/{addr} (1 call) to read current chain & mempool
-     *    tx counts.
+     * 1. Take the current chain & mempool tx counts from [addressInfo], which
+     *    [performFullSync] read with /address/{addr} (1 call).
      * 2. If neither count changed since last sync, skip remaining work — the
      *    fast path costs only the probe.
      * 3. Otherwise: paginate /txs/chain to fetch only the new confirmed txs
@@ -449,9 +475,9 @@ class SyncManager internal constructor(
         currentApi: BlockchainExplorerApi,
         key: WalletPublicKey,
         address: String,
+        addressInfo: AddressResponse,
         blockHeight: Int
     ) {
-        val addressInfo = currentApi.getAddress(address)
         val curChain = addressInfo.chainStats.txCount
         val curMempool = addressInfo.mempoolStats.txCount
         val prevChain = key.lastSyncedChainTxCount
@@ -537,7 +563,6 @@ class SyncManager internal constructor(
                 "syncAddress $address: processing ${allNewTxs.size} txs " +
                     "(${newConfirmed.size} confirmed + ${mempoolTxs.size} mempool)"
             }
-            publicKeyManager.markAsUsed(key.path)
             val processedTxs = processor.processTransactions(address, allNewTxs, blockHeight)
             for (tx in processedTxs) {
                 if (tx.type == TransactionType.INCOMING) {

@@ -15,11 +15,14 @@ import io.sourlabs.btc.wallet.keys.HdWalletKeySource
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
 import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
-import io.sourlabs.btc.wallet.models.TransactionStatus
 import io.sourlabs.btc.wallet.models.TransactionType
+import io.sourlabs.btc.wallet.models.WalletEvent
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -106,9 +109,11 @@ class SyncManagerGapConvergenceTest {
     }
 
     /** Restore a wallet and run exactly one full sync. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun TestScope.restore(
         gapLimit: Int,
         txs: List<FakeTx> = emptyList(),
+        events: MutableList<WalletEvent> = mutableListOf(),
         isUsed: (address: String) -> Boolean,
     ): PublicKeyManager {
         val keys = keyManager(gapLimit)
@@ -118,6 +123,7 @@ class SyncManagerGapConvergenceTest {
             listOf(SyncConfig.CustomApi("https://explorer.test")),
             newHttpClient = { explorerClient(txs, isUsed) },
         )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { manager.events.collect { events += it } }
         manager.start(backgroundScope, SyncMode.OneShot)
         assertIs<SyncState.Synced>(manager.syncState.first { it is SyncState.Synced || it is SyncState.Error })
         return keys
@@ -156,8 +162,8 @@ class SyncManagerGapConvergenceTest {
     }
 
     @Test
-    fun aTransactionStoredBeforeItsKeysWereDerivedGetsTheRightAmount() = runTest {
-        // Pass 1 knows the receive key, and change keys only up to index 19.
+    fun aRestoreStoresAndReportsTheRightAmountsForKeysPastTheFirstWindow() = runTest {
+        // The first pass knows the receive key, and change keys only up to index 19.
         val receive = addresses(isExternal = true, listOf(0)).single()
         val knownChange = addresses(isExternal = false, listOf(19)).single()
         val lateChange = addresses(isExternal = false, listOf(25)).single()
@@ -172,7 +178,8 @@ class SyncManagerGapConvergenceTest {
             inputs = listOf(lateChange to 899_000L),
             outputs = listOf(foreign to 500_000L, receive to 398_000L),
         )
-        restore(gapLimit = 20, txs = listOf(payment, spendOfLateChange)) { it == knownChange }
+        val events = mutableListOf<WalletEvent>()
+        restore(gapLimit = 20, txs = listOf(payment, spendOfLateChange), events = events) { it == knownChange }
 
         val storedPayment = storage.transactionStorage.getTransaction(payment.txid)!!
         assertEquals(TransactionType.OUTGOING, storedPayment.type)
@@ -182,8 +189,9 @@ class SyncManagerGapConvergenceTest {
         assertEquals(TransactionType.OUTGOING, storedSpend.type, "looks incoming until the key of its input is known")
         assertEquals(-501_000L, storedSpend.amount)
         assertEquals(1_000L, storedSpend.fee)
-        assertEquals(TransactionStatus.CONFIRMED, storedSpend.status)
-        assertEquals(90, storedSpend.blockHeight)
+
+        val received = events.filterIsInstance<WalletEvent.TransactionReceived>().map { it.transaction.amount }
+        assertEquals(listOf(COIN), received, "only the coin on the known change address is money received")
     }
 
     @Test

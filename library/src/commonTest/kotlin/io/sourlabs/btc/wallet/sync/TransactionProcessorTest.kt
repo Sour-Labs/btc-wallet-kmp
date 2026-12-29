@@ -10,6 +10,7 @@ import io.sourlabs.btc.wallet.models.Purpose
 import io.sourlabs.btc.wallet.models.ScriptType
 import io.sourlabs.btc.wallet.models.TransactionStatus
 import io.sourlabs.btc.wallet.models.TransactionType
+import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -99,6 +100,63 @@ class TransactionProcessorTest {
         assertEquals(TransactionStatus.CONFIRMED, tx.status)
     }
 
+    /** A BIP-44 wallet that sends its coin of 1,000,000 sats to the bc1q address of the same key. */
+    private inner class SameKeyPayment {
+        val storage = InMemoryWalletStorage()
+        private val converter = AddressConverter(Network.MAINNET)
+        private val keys = PublicKeyManager(
+            HdWalletKeySource(HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP44, Network.MAINNET)),
+            storage.publicKeyStorage,
+            gapLimit = 5,
+        )
+
+        suspend fun process(withPrevout: Boolean, status: ApiTxStatus): List<WalletTransaction> {
+            keys.initialize()
+            val key = keys.externalKeyAt(0).publicKey
+            val address = converter.toP2PKHAddress(key)
+            val prevout = ApiVout("00", scriptPubKeyAddress = address, value = 1_000_000)
+            val tx = ApiTransaction(
+                txid = "2".repeat(64),
+                version = 2,
+                locktime = 0,
+                vin = listOf(ApiVin("0".repeat(64), vout = 0, prevout = if (withPrevout) prevout else null)),
+                vout = listOf(ApiVout("00", scriptPubKeyAddress = converter.toP2WPKHAddress(key), value = 999_000)),
+                size = 200,
+                weight = 800,
+                fee = 1_000,
+                status = status,
+            )
+            return TransactionProcessor(keys, storage.transactionStorage, storage.unspentOutputStorage, converter)
+                .processTransactions(address, listOf(tx), currentBlockHeight = 100)
+        }
+    }
+
+    @Test
+    fun aPaymentToTheSameKeyUnderAnotherScriptTypeIsSpent() = runTest {
+        val stored = SameKeyPayment().process(withPrevout = true, ApiTxStatus(confirmed = false)).single()
+
+        assertEquals(TransactionType.OUTGOING, stored.type)
+        assertEquals(-1_000_000L, stored.amount, "the wallet never scans the bc1q address")
+    }
+
+    @Test
+    fun aStoredTransactionKeepsItsAmountAndGetsItsConfirmation() = runTest {
+        for (status in listOf(TransactionStatus.PENDING, TransactionStatus.RELAYED)) {
+            val wallet = SameKeyPayment()
+            val row = wallet.process(withPrevout = true, ApiTxStatus(confirmed = false)).single().copy(status = status)
+            wallet.storage.transactionStorage.saveTransaction(row)
+
+            // This response has no prevout, so the input does not look like ours.
+            val confirmed = ApiTxStatus(confirmed = true, blockHeight = 100, blockTime = 5)
+            assertEquals(emptyList(), wallet.process(withPrevout = false, confirmed), "it is not a new transaction")
+
+            assertEquals(
+                row.copy(status = TransactionStatus.CONFIRMED, blockHeight = 100, timestamp = 5),
+                wallet.storage.transactionStorage.getTransaction(row.txId),
+            )
+        }
+    }
+
     /**
      * Counts createScriptPubKey invocations so we can assert the processor
      * built its key index once instead of recomputing the scriptPubKey for
@@ -149,8 +207,7 @@ class TransactionProcessorTest {
         )
 
         // 8 fake txs each with a P2SH vout that doesn't match any of our keys.
-        // P2SH falls through to the scriptPubKey index (extractPubKeyHash returns
-        // null for P2SH), so each vout exercises the heavy path.
+        // Each vout is a lookup in the scriptPubKey index.
         val unknownP2shScript = "a91400112233445566778899aabbccddeeff0011223387"  // OP_HASH160 <20> OP_EQUAL
         val txs = (0 until 8).map { i ->
             ApiTransaction(
