@@ -25,8 +25,8 @@ sealed class SyncState {
     ) : SyncState()
 
     /**
-     * The sync finished. It is complete unless a warning has [Warning.failedAddresses]
-     * above 0: the balance and the history can then miss what those addresses hold.
+     * The sync finished. When [failedAddresses] is above 0, the balance and the
+     * history can miss what those addresses hold.
      */
     data class Synced(
         /**
@@ -45,6 +45,12 @@ sealed class SyncState {
          * True if one or more sync configurations failed before a fallback succeeded.
          */
         val usedFallback: Boolean get() = warnings.any { it.failedAddresses == 0 }
+
+        /**
+         * How many addresses the sync could not update. A later full sync reads them
+         * again: at the next new block, or on a refresh.
+         */
+        val failedAddresses: Int get() = warnings.sumOf { it.failedAddresses }
     }
 
     /**

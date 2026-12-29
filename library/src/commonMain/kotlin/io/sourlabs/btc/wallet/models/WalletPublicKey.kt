@@ -61,7 +61,8 @@ data class WalletPublicKey(
 
     /**
      * Last seen confirmed (chain) tx_count for this address. Used by the sync
-     * loop to detect deltas without re-fetching the full history.
+     * loop to detect deltas without re-fetching the full history. -1 when the last
+     * full sync could not read the address.
      */
     val lastSyncedChainTxCount: Int = 0,
 

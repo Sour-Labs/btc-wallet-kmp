@@ -49,6 +49,8 @@ interface PublicKeyStorage {
 
     /**
      * Persist the per-address sync state used by the delta-fetch algorithm.
+     * @param chainTxCount confirmed tx count, or -1 when a full sync could not read
+     * the address. Store it as it is: a restart needs it to report the gap.
      * @param chainTipTxid newest confirmed txid seen for this address; null
      * means no chain history (cold start, post-eviction, or no activity).
      */

@@ -117,7 +117,9 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Trigger a manual refresh/sync.
+     * Trigger a manual refresh/sync. It needs a running [SyncMode.Continuous] or
+     * [SyncMode.IncrementalOnly] sync: without one it ends in [SyncState.Error]. To
+     * sync again after [SyncMode.OneShot], call [stop] and then [start].
      */
     suspend fun refresh() {
         log.i { "refresh()" }

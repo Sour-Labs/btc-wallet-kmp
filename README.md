@@ -333,8 +333,7 @@ wallet.syncState.collect { state ->
         is SyncState.Syncing -> println("Syncing: ${(state.progress * 100).toInt()}%")
         is SyncState.Synced -> {
             // Above 0 when some addresses could not be read: the balance may miss funds.
-            val failed = state.warnings.sumOf { it.failedAddresses }
-            println("Synced at ${state.lastSyncTime}, $failed addresses failed")
+            println("Synced at ${state.lastSyncTime}, ${state.failedAddresses} addresses failed")
         }
         is SyncState.Error -> println("Sync error: ${state.message}")
     }
@@ -449,7 +448,7 @@ val wallet = BitcoinKit.builder(config)
     .build()
 ```
 
-When sync starts, the library tries each provider in order. If the primary (BlockStream in this example) fails, it automatically falls back to MempoolSpace, then to the custom API. Fallback attempts are reported as `WalletEvent.WalletError` events so you can observe them via the `events` flow.
+When sync starts, the library tries each provider in order. If the primary (BlockStream in this example) fails, it automatically falls back to MempoolSpace, then to the custom API. A provider that fails on every address counts as failed. Fallback attempts are reported as `WalletEvent.WalletError` events so you can observe them via the `events` flow, and so is a sync that missed some addresses.
 
 ### Sync Efficiency
 

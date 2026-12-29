@@ -13,6 +13,8 @@ import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 // Esplora returns up to 25 confirmed txs per /address/{addr}/txs/chain page.
@@ -30,6 +32,10 @@ private const val MAX_CHAIN_PAGES = 200
 // unaffected: it still reports failure immediately after all fallback configs
 // are exhausted.
 private const val INCREMENTAL_FAILURE_TOLERANCE = 2
+
+// Stored as a key's lastSyncedChainTxCount when a full sync could not read its address.
+// No real count equals it, so the next full sync always reads that address in full.
+private const val UNREAD_TX_COUNT = -1
 
 private val log = Logger.withTag("SyncManager")
 
@@ -86,10 +92,12 @@ class SyncManager internal constructor(
     // INCREMENTAL_FAILURE_TOLERANCE. Reset to 0 on any clean poll and on start().
     private var consecutiveIncrementalFailures = 0
 
-    // Set while the last full sync missed some addresses. Only a full sync reads
-    // every address, so only a full sync replaces it: a poll or a restart in
-    // IncrementalOnly must not turn a partial sync into a clean Synced.
-    private var partialSyncWarning: SyncState.Warning? = null
+    // The configs that failed before activeSyncConfig took over. Every Synced
+    // carries them for as long as that fallback is in use.
+    private var fallbackWarnings: List<SyncState.Warning> = emptyList()
+
+    // refresh() runs in the caller's coroutine, so it can overlap a poll's full sync.
+    private val fullSyncMutex = Mutex()
 
     private val baseUrl: String
         get() = when (val config = activeSyncConfig) {
@@ -165,9 +173,7 @@ class SyncManager internal constructor(
                         api?.close()
                         api = buildApi()
 
-                        val syncTime = Clock.System.now().toEpochMilliseconds()
-                        _syncState.value = SyncState.Synced(syncTime, listOfNotNull(partialSyncWarning))
-                        _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                        setSynced(unreadAddressesWarning())
 
                         pollLoop()
                     }
@@ -220,11 +226,12 @@ class SyncManager internal constructor(
             val configName = config::class.simpleName ?: "Unknown"
             log.i { "Trying sync config ${index + 1}/${syncConfigs.size}: $configName" }
             activeSyncConfig = config
+            fallbackWarnings = warnings.toList()
             api?.close()
             api = buildApi()
 
             try {
-                performFullSync(warnings)
+                performFullSync()
                 log.i { "Sync succeeded with $configName" }
                 return null // success
             } catch (e: CancellationException) {
@@ -270,7 +277,9 @@ class SyncManager internal constructor(
     }
 
     /**
-     * Trigger a manual refresh.
+     * Trigger a manual refresh. Like [getRawTransaction], it needs a running sync:
+     * without one it ends in [SyncState.Error]. To sync again after a
+     * [SyncMode.OneShot] sync, call [stop] and then [start].
      */
     suspend fun refresh() {
         log.i { "refresh() — forcing full sync" }
@@ -350,7 +359,27 @@ class SyncManager internal constructor(
         }
     }
 
-    private suspend fun performFullSync(warnings: List<SyncState.Warning> = emptyList()) {
+    /**
+     * Run one full sync, after any other one that is running.
+     * @param restoreStateOnFailure set the state from before the sync again when it
+     * fails. Done here, under the lock, so it can't undo what another sync has set.
+     */
+    private suspend fun performFullSync(restoreStateOnFailure: Boolean = false) = fullSyncMutex.withLock {
+        val stateBefore = _syncState.value
+        try {
+            syncAllAddresses()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (restoreStateOnFailure && _syncState.value != stateBefore) {
+                _syncState.value = stateBefore
+                _events.emit(WalletEvent.SyncStateChanged(stateBefore))
+            }
+            throw e
+        }
+    }
+
+    private suspend fun syncAllAddresses() {
         val currentApi = api ?: throw IllegalStateException("API not initialized")
 
         val startMs = Clock.System.now().toEpochMilliseconds()
@@ -369,8 +398,6 @@ class SyncManager internal constructor(
             hash = tip.id,
             timestamp = tip.timestamp
         )
-        blockInfoStorage.saveBlockInfo(blockInfo)
-        _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
 
         // Get all addresses to sync
         val externalKeys = publicKeyManager.getExternalPublicKeys()
@@ -380,7 +407,7 @@ class SyncManager internal constructor(
         val totalAddresses = allKeys.size
         log.i { "Full sync: syncing $totalAddresses addresses (${externalKeys.size} external + ${internalKeys.size} internal)" }
         var processed = 0
-        var errors = 0
+        val failedKeys = mutableListOf<WalletPublicKey>()
         var firstError: Exception? = null
 
         // Sync each address
@@ -397,7 +424,7 @@ class SyncManager internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errors++
+                failedKeys += key
                 if (firstError == null) firstError = e
                 log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
             }
@@ -405,24 +432,74 @@ class SyncManager internal constructor(
             processed++
         }
 
-        partialSyncWarning = if (errors == 0) null else SyncState.Warning(
-            configName = activeSyncConfig::class.simpleName ?: "Unknown",
-            message = "$errors of $totalAddresses addresses failed to sync",
-            cause = firstError,
-            failedAddresses = errors
-        )
+        // Nothing was read, so this config failed: let the caller try a fallback or
+        // report the error.
+        if (firstError != null && failedKeys.size == totalAddresses) {
+            throw IllegalStateException(
+                "All $totalAddresses addresses failed to sync: ${firstError.message}", firstError
+            )
+        }
 
-        val syncTime = Clock.System.now().toEpochMilliseconds()
-        _syncState.value = SyncState.Synced(syncTime, warnings + listOfNotNull(partialSyncWarning))
-        _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+        // Kept in storage, next to the data that misses these addresses, so that a
+        // restart still knows about them. The next successful read overwrites it.
+        for (key in failedKeys) {
+            publicKeyManager.recordSyncState(
+                path = key.path,
+                chainTxCount = UNREAD_TX_COUNT,
+                mempoolTxCount = key.lastSyncedMempoolTxCount,
+                chainTipTxid = key.lastSyncedChainTipTxid
+            )
+        }
+
+        // Saved only now: after a sync that failed or was cancelled, the next poll
+        // still sees a new block and runs the full sync again.
+        blockInfoStorage.saveBlockInfo(blockInfo)
+        _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
+
+        val unreadWarning = unreadAddressesWarning(firstError)
+        val syncTime = setSynced(unreadWarning)
+        if (unreadWarning != null) {
+            _events.emit(WalletEvent.WalletError(unreadWarning.message, unreadWarning.cause))
+        }
 
         // Emit balance update
         val balance = calculateBalance()
         _events.emit(WalletEvent.BalanceUpdated(balance))
         log.i {
             "Full sync: completed in ${syncTime - startMs}ms " +
-                "(errors=$errors, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
+                "(errors=${failedKeys.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
         }
+    }
+
+    /** Set and emit [SyncState.Synced], and return its time. */
+    private suspend fun setSynced(unreadWarning: SyncState.Warning?): Long {
+        val syncTime = Clock.System.now().toEpochMilliseconds()
+        val synced = SyncState.Synced(syncTime, fallbackWarnings + listOfNotNull(unreadWarning))
+        _syncState.value = synced
+        _events.emit(WalletEvent.SyncStateChanged(synced))
+        return syncTime
+    }
+
+    /**
+     * A warning about the addresses whose stored data is incomplete, or null. Read
+     * from storage, so it also holds for a start in IncrementalOnly and for a poll,
+     * which do not read the addresses. With no stored tip, no full sync has finished
+     * on this data, so all of them count.
+     */
+    private suspend fun unreadAddressesWarning(cause: Throwable? = null): SyncState.Warning? {
+        val keys = publicKeyManager.getAllPublicKeys()
+        val unread = if (blockInfoStorage.getLastBlockInfo() == null) {
+            keys.size
+        } else {
+            keys.count { it.lastSyncedChainTxCount == UNREAD_TX_COUNT }
+        }
+        if (unread == 0) return null
+        return SyncState.Warning(
+            configName = activeSyncConfig::class.simpleName ?: "Unknown",
+            message = "$unread of ${keys.size} addresses failed to sync",
+            cause = cause,
+            failedAddresses = unread
+        )
     }
 
     /**
@@ -554,13 +631,6 @@ class SyncManager internal constructor(
     private suspend fun performIncrementalSync() {
         val currentApi = api ?: return
 
-        // Snapshot the pre-poll state so a tolerated failure can roll back any
-        // intermediate Syncing flip. A new-block poll calls performFullSync(),
-        // which sets Syncing(0.0) up front; if that then throws and we tolerate
-        // it, without this rollback the indicator would stay stuck mid-sync
-        // instead of resting on the last good (Synced) state.
-        val stateBeforePoll = _syncState.value
-
         try {
             // Check for new blocks
             val currentHeight = currentApi.getBlockHeight()
@@ -571,8 +641,12 @@ class SyncManager internal constructor(
                     "Incremental sync: new block detected " +
                         "(${lastBlock?.height ?: "none"}→$currentHeight), running full sync"
                 }
-                // New block detected, do full sync
-                performFullSync()
+                // New block detected, do full sync. If its failure will be tolerated
+                // (see the catch below), the indicator must go back from Syncing to
+                // the last good state.
+                performFullSync(
+                    restoreStateOnFailure = consecutiveIncrementalFailures + 1 < INCREMENTAL_FAILURE_TOLERANCE
+                )
             } else {
                 log.d { "Incremental sync: no new blocks (height=$currentHeight), checking unconfirmed txs" }
                 // Just check unconfirmed transactions
@@ -581,9 +655,7 @@ class SyncManager internal constructor(
                 // Restore synced state if we recovered from a transient error
                 if (_syncState.value is SyncState.Error) {
                     log.i { "Incremental sync: recovered from prior error, state → Synced" }
-                    val syncTime = Clock.System.now().toEpochMilliseconds()
-                    _syncState.value = SyncState.Synced(syncTime, listOfNotNull(partialSyncWarning))
-                    _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                    setSynced(unreadAddressesWarning())
                 }
             }
             // Clean poll — clear any transient-failure streak so the next blip
@@ -603,15 +675,10 @@ class SyncManager internal constructor(
                 _events.emit(WalletEvent.WalletError(e.message ?: "Sync failed", e))
             } else {
                 // Tolerate isolated poll failures so a healthy wallet doesn't
-                // flicker to an error state between successful polls. Roll back
-                // any intermediate Syncing flip (a new-block performFullSync that
-                // failed) to the pre-poll state so the indicator rests on the
-                // last good state. The next poll either recovers (resetting the
-                // streak) or pushes us past the tolerance threshold.
-                if (_syncState.value != stateBeforePoll) {
-                    _syncState.value = stateBeforePoll
-                    _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
-                }
+                // flicker to an error state between successful polls. A full sync
+                // that failed has already restored the state from before it. The
+                // next poll either recovers (resetting the streak) or pushes us
+                // past the tolerance threshold.
                 log.w(e) {
                     "Incremental sync failed $consecutiveIncrementalFailures time(s) " +
                         "(tolerance $INCREMENTAL_FAILURE_TOLERANCE); tolerating, keeping last state"
