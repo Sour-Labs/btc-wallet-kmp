@@ -18,6 +18,9 @@ import io.sourlabs.btc.wallet.models.Network
  *  - bare `multi(...)` / `sortedmulti(...)` (P2MS, non-standard)
  *  - `wsh(multi(...))` (unsorted multisig; no production wallet emits this)
  *  - `wsh(<anything else>)` (miniscript)
+ *
+ * The input can be a pasted secret, so no error here may quote any part of it, except a
+ * function name that this parser knows.
  */
 internal object MultisigDescriptorParser {
 
@@ -30,21 +33,24 @@ internal object MultisigDescriptorParser {
     private fun parseBody(body: String): MultisigDescriptor {
         val openIdx = body.indexOf('(')
         if (openIdx <= 0 || !body.endsWith(')')) {
-            throw DescriptorException.Malformed("expected wsh(sortedmulti(...)) form, got '$body'")
+            throw DescriptorException.Malformed("expected wsh(sortedmulti(...)) form")
         }
         val name = body.substring(0, openIdx)
         val inner = body.substring(openIdx + 1, body.length - 1)
         return when (name) {
             "wsh" -> parseWshWrapped(inner)
-            "multi", "sortedmulti" -> throw DescriptorException.Unsupported(
-                "$name() at the top level is bare P2MS and not standard; " +
-                    "use wsh(sortedmulti(...)) for native-segwit multisig"
-            )
+            "multi", "sortedmulti" -> throw bareMultisig(name)
             else -> throw DescriptorException.Unsupported(
-                "expected wsh(...) at the top level for a multisig descriptor; got $name()"
+                "expected wsh(...) at the top level for a multisig descriptor"
             )
         }
     }
+
+    /** The error for a top-level `multi` or `sortedmulti`, also for [OutputDescriptor.parse]. */
+    fun bareMultisig(name: String) = DescriptorException.Unsupported(
+        "$name() at the top level is bare P2MS and not standard; " +
+            "use wsh(sortedmulti(...)) for native-segwit multisig"
+    )
 
     private fun parseWshWrapped(inner: String): MultisigDescriptor {
         val openIdx = inner.indexOf('(')
@@ -60,7 +66,7 @@ internal object MultisigDescriptorParser {
                     "use wsh(sortedmulti(...)) for canonical BIP-67 key ordering"
             )
             else -> throw DescriptorException.Unsupported(
-                "wsh($innerName(...)) is not supported (only wsh(sortedmulti(...)) for now)"
+                "only wsh(sortedmulti(...)) is supported within wsh() for now"
             )
         }
     }
@@ -69,20 +75,18 @@ internal object MultisigDescriptorParser {
         val parts = splitTopLevel(args)
         if (parts.size < 2) {
             throw DescriptorException.Malformed(
-                "sortedmulti requires a threshold and at least one key; got '$args'"
+                "sortedmulti requires a threshold and at least one key"
             )
         }
         val threshold = parts.first().trim().toIntOrNull()
-            ?: throw DescriptorException.Malformed(
-                "sortedmulti threshold must be a positive integer; got '${parts.first().trim()}'"
-            )
+            ?: throw DescriptorException.Malformed("sortedmulti threshold must be a positive integer")
         if (threshold < 1) {
-            throw DescriptorException.Malformed("sortedmulti threshold must be ≥ 1; got $threshold")
+            throw DescriptorException.Malformed("sortedmulti threshold must be ≥ 1")
         }
         val keyExprs = parts.drop(1).map { it.trim() }
         if (threshold > keyExprs.size) {
             throw DescriptorException.Malformed(
-                "sortedmulti threshold $threshold exceeds key count ${keyExprs.size}"
+                "sortedmulti threshold exceeds key count ${keyExprs.size}"
             )
         }
         // 16 is the OP_CHECKMULTISIG signature/pubkey ceiling enforced by the
@@ -94,7 +98,7 @@ internal object MultisigDescriptorParser {
         }
 
         val parsedKeys: List<KeyExpressionParser.ParsedKey> =
-            keyExprs.map { KeyExpressionParser.parse(it) }
+            keyExprs.mapIndexed { index, keyExpr -> parseCosignerKey(keyExpr, position = index + 1) }
 
         val networks: Set<Network> = parsedKeys.map { it.network }.toSet()
         if (networks.size != 1) {
@@ -116,6 +120,16 @@ internal object MultisigDescriptorParser {
             network = networks.single(),
         )
     }
+
+    /** Parse one key, and put its 1-based position in front of the error if it is bad. */
+    private fun parseCosignerKey(text: String, position: Int): KeyExpressionParser.ParsedKey =
+        try {
+            KeyExpressionParser.parse(text)
+        } catch (e: DescriptorException.Malformed) {
+            throw DescriptorException.Malformed("cosigner key $position: ${e.message}")
+        } catch (e: DescriptorException.Unsupported) {
+            throw DescriptorException.Unsupported("cosigner key $position: ${e.message}")
+        }
 
     /**
      * Split a descriptor argument list on top-level commas. Nested `()`, `{}`,

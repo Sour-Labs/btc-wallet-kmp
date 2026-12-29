@@ -8,6 +8,19 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ## [Unreleased]
 
+### Security
+
+- `toString()` of every `WalletConfig` now prints `***` for the mnemonic, passphrase,
+  seed, extended key or descriptor, so a config in a log line or a string template
+  does not show them. This covers `toString()` only: the properties still hold the
+  secrets, so do not pass a config to a serializer that reads its properties.
+- Errors for a malformed descriptor, extended key or mnemonic no longer quote the
+  input, which can be a secret that the user pasted. A malformed extended key now
+  throws `WalletInitializationException`, in place of bitcoin-kmp's own exception.
+- The descriptor parsers now decode every key, so a malformed key in a descriptor throws
+  `DescriptorException.Malformed` at parse time, also for the later keys of a multisig
+  descriptor, which failed only when the wallet derived its first address.
+
 ### Fixed
 
 - `BitcoinKit.scanWallet` now validates the mnemonic and throws

@@ -18,9 +18,9 @@ class DescriptorParserTest {
     private val mainnetAccountKey =
         "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
 
-    // A representative testnet tpub. The parser doesn't validate Base58Check; it only inspects the prefix.
+    // The same mnemonic's testnet account key (m/84'/1'/0'). The parser decodes each key, so it must be real.
     private val testnetAccountKey =
-        "tpubDCsfvDP3W6XZUNvW6FDoCLqWgvD2BkpsK6foLBcETtm6Pde9SwoxRA1eaLA1WW6mDDuxYHb2NQfbHWxxupTtUdYBjJVBpejP1NMSJTrYsdW"
+        "tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M"
 
     private fun withChecksum(body: String): String {
         val checksum = DescriptorChecksum.compute(body)

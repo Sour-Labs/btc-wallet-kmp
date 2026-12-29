@@ -106,6 +106,31 @@ class MultisigDescriptorParserTest {
     }
 
     @Test
+    fun errorsGiveThePositionOfTheBadKeyAndPathStep() {
+        fun errorFor(secondKey: String): String {
+            val body = "wsh(sortedmulti(2,$bitkeyKey1,$secondKey,$bitkeyKey3))"
+            return assertFailsWith<DescriptorException> { MultisigDescriptor.parse(withChecksum(body)) }.message!!
+        }
+
+        val badKeys = listOf(
+            "Zpub${bitkeyKey2.drop(4)}",
+            bitkeyKey2.dropLast(1) + "d",
+            "[xyz]$bitkeyKey2",
+            "$bitkeyKey2/9/*",
+        )
+        for (badKey in badKeys) {
+            val message = errorFor(badKey)
+            assertTrue(message.startsWith("cosigner key 2: "), message)
+        }
+
+        val badSteps = listOf("[d0ec9d96/84'/0x/0']", "[d0ec9d96/84'//0']", "[d0ec9d96/84'/4294967296/0']")
+        for (badStep in badSteps) {
+            val message = errorFor("$badStep$bitkeyKey2")
+            assertTrue(message.startsWith("cosigner key 2: ") && "path step 2 " in message, message)
+        }
+    }
+
+    @Test
     fun rejectsZeroThreshold() {
         val body = "wsh(sortedmulti(0,$mainnetXpub/0/*))"
         val ex = assertFailsWith<DescriptorException.Malformed> {
@@ -117,7 +142,7 @@ class MultisigDescriptorParserTest {
     @Test
     fun rejectsMixedNetworks() {
         val testnetXpub =
-            "tpubDCsfvDP3W6XZUNvW6FDoCLqWgvD2BkpsK6foLBcETtm6Pde9SwoxRA1eaLA1WW6mDDuxYHb2NQfbHWxxupTtUdYBjJVBpejP1NMSJTrYsdW"
+            "tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M"
         val body = "wsh(sortedmulti(2,$mainnetXpub/0/*,$testnetXpub/0/*))"
         val ex = assertFailsWith<DescriptorException.Malformed> {
             MultisigDescriptor.parse(withChecksum(body))

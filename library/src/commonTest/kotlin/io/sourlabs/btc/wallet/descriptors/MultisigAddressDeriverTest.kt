@@ -7,9 +7,12 @@ import fr.acinq.bitcoin.DeterministicWallet
 import fr.acinq.bitcoin.MnemonicCode
 import fr.acinq.bitcoin.PublicKey
 import fr.acinq.bitcoin.Script
+import io.sourlabs.btc.wallet.api.WalletInitializationException
 import io.sourlabs.btc.wallet.models.Network
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -29,9 +32,7 @@ class MultisigAddressDeriverTest {
         "xpub6Cv5iQBhcq7buXp5VbrAzzH3tPNTDCvzLFkFVhrc4Ybet8EHH6oSs16UuD2FMmAHQn7TiuCVtBuPNz7rCjsg9pdEKBo7aCUAiMGFbt9W387"
 
     // Derived at test runtime from the canonical "abandon...about" mnemonic at
-    // BIP-84 testnet path m/84'/1'/0'. We can't use a fixed string here because
-    // the deriver actually Base58Check-decodes the xpub; the synthetic tpub the
-    // parser tests use isn't a valid Base58Check string.
+    // BIP-84 testnet path m/84'/1'/0'.
     private val testnetXpub: String by lazy {
         val seed = MnemonicCode.toSeed(List(11) { "abandon" } + "about", passphrase = "")
         val master = DeterministicWallet.generate(ByteVector(seed))
@@ -142,6 +143,16 @@ class MultisigAddressDeriverTest {
         assertFailsWithMessage("index must be non-negative") {
             MultisigAddressDeriver.derive(descriptor, change = false, index = -1)
         }
+    }
+
+    @Test
+    fun malformedCosignerKeyErrorDoesNotQuoteTheKey() {
+        // A descriptor built by hand has not been through the parser's key check.
+        val descriptor = sortedMulti(2, listOf(mainnetXpubA, "xpubsecretword"))
+        val ex = assertFailsWith<WalletInitializationException> {
+            MultisigAddressDeriver.derive(descriptor, change = false, index = 0)
+        }
+        assertFalse("secretword" in ex.stackTraceToString())
     }
 
     @Test

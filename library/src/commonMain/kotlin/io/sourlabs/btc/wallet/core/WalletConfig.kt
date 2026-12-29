@@ -35,6 +35,28 @@ sealed class WalletConfig {
     abstract val confirmationsThreshold: Int
 
     /**
+     * Prints the shared settings, and `***` for what the wallet is made from, so a
+     * logged config or a crash report does not hold a secret.
+     *
+     * It is final, so Kotlin generates no `toString()` for the data classes below, and
+     * the `when` makes a new subclass choose what it prints. The passphrase prints as
+     * `***` also when it is empty: the output must not tell whether one is set. The
+     * watch-only inputs are hidden too: a user can paste a private key there, and an
+     * xpub discloses every address of the account.
+     */
+    final override fun toString(): String {
+        val nameAndSource = when (this) {
+            is FromMnemonic -> "FromMnemonic(mnemonic=***, passphrase=***"
+            is FromSeed -> "FromSeed(seed=***"
+            is FromExtendedPrivateKey -> "FromExtendedPrivateKey(accountExtendedPrivateKey=***"
+            is WatchOnly -> "WatchOnly(extendedPublicKey=***"
+            is WatchOnlyDescriptor -> "WatchOnlyDescriptor(descriptor=***"
+        }
+        return "$nameAndSource, purpose=$purpose, network=$network, account=$account, " +
+            "gapLimit=$gapLimit, confirmationsThreshold=$confirmationsThreshold)"
+    }
+
+    /**
      * Create a wallet from BIP39 mnemonic words.
      */
     data class FromMnemonic(
