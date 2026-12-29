@@ -108,8 +108,8 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Stop the wallet (stop syncing). Suspends until the sync coroutine has
-     * actually exited.
+     * Stop the wallet (stop syncing), and end each [refresh] that runs or waits.
+     * Suspends until they have actually exited.
      */
     suspend fun stop() {
         log.i { "stop()" }
@@ -117,7 +117,10 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Trigger a manual refresh/sync.
+     * Trigger a manual refresh/sync, after any sync that is running. It needs a
+     * running [SyncMode.Continuous] or [SyncMode.IncrementalOnly] sync: without one it
+     * ends in [SyncState.Error]. To sync again after [SyncMode.OneShot], call [stop]
+     * and then [start].
      */
     suspend fun refresh() {
         log.i { "refresh()" }

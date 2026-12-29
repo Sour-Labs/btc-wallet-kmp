@@ -38,6 +38,9 @@ class SyncManagerGapConvergenceTest {
     // How often the explorer was asked about each address.
     private val probes = mutableMapOf<String, Int>()
 
+    // How the sync of restore() ended.
+    private lateinit var synced: SyncState.Synced
+
     private fun keyManager(gapLimit: Int) = PublicKeyManager(
         HdWalletKeySource(HDWalletManager.fromConfig(WalletConfig.FromMnemonic(MNEMONIC))),
         storage.publicKeyStorage,
@@ -125,7 +128,9 @@ class SyncManagerGapConvergenceTest {
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { manager.events.collect { events += it } }
         manager.start(backgroundScope, SyncMode.OneShot)
-        assertIs<SyncState.Synced>(manager.syncState.first { it is SyncState.Synced || it is SyncState.Error })
+        synced = assertIs<SyncState.Synced>(
+            manager.syncState.first { it is SyncState.Synced || it is SyncState.Error }
+        )
         return keys
     }
 
@@ -200,6 +205,19 @@ class SyncManagerGapConvergenceTest {
 
         // One new key per chain in each pass, up to the pass limit.
         assertEquals(2 * MAX_GAP_PASSES, probes.size)
+        assertEquals(2, synced.failedAddresses, "the last pass derived two keys that nothing read")
+    }
+
+    @Test
+    fun aFailedProbeOfAKeyDerivedDuringTheSyncIsCounted() = runTest {
+        val used = addresses(isExternal = true, listOf(1))
+        val late = addresses(isExternal = true, listOf(3)).single()
+        val keys = restore(gapLimit = 2) { if (it == late) error("connection lost") else it in used }
+
+        // Two keys per chain at first, and two more after the used one.
+        assertEquals("1 of 6 addresses failed to sync", synced.warnings.single().message)
+        assertEquals(listOf(3), keys.getAllPublicKeys().filter { it.lastSyncedChainTxCount == -1 }.map { it.index })
+        assertEquals(COIN, storage.unspentOutputStorage.getAllUtxos().sumOf { it.value })
     }
 
     private companion object {
