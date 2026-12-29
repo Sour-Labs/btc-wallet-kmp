@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.descriptors
 
 import io.sourlabs.btc.wallet.api.DescriptorException
+import io.sourlabs.btc.wallet.keys.ExtendedKeyDecoder
 import io.sourlabs.btc.wallet.keys.ExtendedKeyVersion
 import io.sourlabs.btc.wallet.models.Network
 
@@ -10,13 +11,16 @@ import io.sourlabs.btc.wallet.models.Network
  *
  * A key expression is `[fingerprint/path]?xpub[/derivation-suffix]?` where:
  *  - the bracketed `[fingerprint/path]` key origin is optional;
- *  - the extended public key must use a recognised SLIP-132 prefix; and
+ *  - the extended public key must use a recognised SLIP-132 prefix, and decode; and
  *  - the derivation suffix is restricted to the receive-only, multipath, and
  *    BIP-389 brace-list forms (see [ACCEPTED_DERIVATION_SUFFIXES]), or absent.
  *
  * Extracted from the legacy private parser so the multisig path can reuse the
  * exact same grammar — keeping a single source of truth for "what counts as a
  * valid descriptor key" across single-key and multisig descriptors.
+ *
+ * The input can be a pasted secret, so no error here may quote any part of it. Give the
+ * position of the fault instead.
  */
 internal object KeyExpressionParser {
 
@@ -55,8 +59,7 @@ internal object KeyExpressionParser {
         }
         val version = ExtendedKeyVersion.ofPublicKey(rest)
             ?: throw DescriptorException.Unsupported(
-                "expected an extended public key (${ExtendedKeyVersion.publicPrefixes}); " +
-                    "got prefix '${rest.take(4)}'"
+                "expected an extended public key (${ExtendedKeyVersion.publicPrefixes})"
             )
 
         val derivationStart = rest.indexOf('/', startIndex = 4)
@@ -72,8 +75,12 @@ internal object KeyExpressionParser {
 
         if (suffix !in ACCEPTED_DERIVATION_SUFFIXES) {
             throw DescriptorException.Unsupported(
-                "unsupported derivation suffix '$suffix'; only /0/*, /<0;1>/*, and /{0,1}/* are accepted"
+                "unsupported derivation suffix; only /0/*, /<0;1>/*, and /{0,1}/* are accepted"
             )
+        }
+
+        if (ExtendedKeyDecoder.publicKeyOrNull(xpub) == null) {
+            throw DescriptorException.Malformed("the extended public key does not decode; check it for typos")
         }
 
         val network = if (version.isMainnet) Network.MAINNET else Network.TESTNET
@@ -84,9 +91,7 @@ internal object KeyExpressionParser {
         val firstSlash = text.indexOf('/')
         val fpHex = if (firstSlash < 0) text else text.substring(0, firstSlash)
         if (fpHex.length != 8 || !fpHex.all { it.isHexDigit() }) {
-            throw DescriptorException.Malformed(
-                "key origin fingerprint must be 8 hex characters; got '$fpHex'"
-            )
+            throw DescriptorException.Malformed("key origin fingerprint must be 8 hex characters")
         }
         val fingerprint = ByteArray(4) { i ->
             fpHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
@@ -97,19 +102,19 @@ internal object KeyExpressionParser {
     }
 
     private fun parsePath(text: String): List<Descriptor.PathStep> =
-        text.split('/').map { parsePathStep(it) }
+        text.split('/').mapIndexed { index, step -> parsePathStep(step, position = index + 1) }
 
-    private fun parsePathStep(step: String): Descriptor.PathStep {
-        if (step.isEmpty()) throw DescriptorException.Malformed("empty path step in key origin")
+    private fun parsePathStep(step: String, position: Int): Descriptor.PathStep {
+        if (step.isEmpty()) throw DescriptorException.Malformed("path step $position in key origin is empty")
         val last = step.last()
         val (numberPart, hardened) = when (last) {
             '\'', 'h' -> step.dropLast(1) to true
             else -> step to false
         }
         val index = numberPart.toLongOrNull()
-            ?: throw DescriptorException.Malformed("invalid path step '$step'")
+            ?: throw DescriptorException.Malformed("path step $position in key origin is invalid")
         if (index < 0 || index > 0x7fffffffL) {
-            throw DescriptorException.Malformed("path step out of range: '$step'")
+            throw DescriptorException.Malformed("path step $position in key origin is out of range")
         }
         return Descriptor.PathStep(index, hardened)
     }

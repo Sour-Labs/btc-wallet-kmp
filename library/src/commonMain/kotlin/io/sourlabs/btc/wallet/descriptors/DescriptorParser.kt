@@ -8,6 +8,9 @@ import io.sourlabs.btc.wallet.api.DescriptorException
  *
  * Implementation note: this is a single-pass recursive descent over a stripped
  * descriptor body (checksum verified up front by [DescriptorChecksum]).
+ *
+ * The input can be a pasted secret, so no error here may quote any part of it, except a
+ * function name that this parser knows.
  */
 internal object DescriptorParser {
 
@@ -20,7 +23,7 @@ internal object DescriptorParser {
     private fun parseBody(body: String): Descriptor {
         val openIdx = body.indexOf('(')
         if (openIdx <= 0 || !body.endsWith(')')) {
-            throw DescriptorException.Malformed("expected wrapper(...) form, got '$body'")
+            throw DescriptorException.Malformed("expected wrapper(...) form")
         }
         val name = body.substring(0, openIdx)
         val inner = body.substring(openIdx + 1, body.length - 1)
@@ -47,19 +50,25 @@ internal object DescriptorParser {
                 "wsh() is not supported by Descriptor.parse — use MultisigDescriptor.parse or " +
                     "OutputDescriptor.parse for wsh(sortedmulti(...)) descriptors"
             )
-            "multi", "sortedmulti", "multi_a", "sortedmulti_a", "musig" ->
-                throw DescriptorException.Unsupported(
-                    "$name() is not supported (multi-signature/MuSig2)"
-                )
-            "pk" -> throw DescriptorException.Unsupported(
-                "pk() is not supported (use pkh/wpkh/tr for watch-only import)"
-            )
-            "addr" -> throw DescriptorException.Unsupported("addr() is not supported (raw address)")
-            "raw" -> throw DescriptorException.Unsupported("raw() is not supported (raw script)")
-            "combo" -> throw DescriptorException.Unsupported("combo() is not supported")
-            else -> throw DescriptorException.Unsupported("unknown descriptor function: $name()")
+            else -> throw unsupportedFunction(name, expected = "pkh, wpkh, sh or tr")
         }
     }
+
+    /**
+     * The error for a top-level function that is not supported, also for
+     * [OutputDescriptor.parse]. It names only the functions that it knows.
+     */
+    fun unsupportedFunction(name: String, expected: String) = DescriptorException.Unsupported(
+        when (name) {
+            "multi", "sortedmulti", "multi_a", "sortedmulti_a", "musig" ->
+                "$name() is not supported (multi-signature/MuSig2)"
+            "pk" -> "pk() is not supported (use pkh/wpkh/tr for watch-only import)"
+            "addr" -> "addr() is not supported (raw address)"
+            "raw" -> "raw() is not supported (raw script)"
+            "combo" -> "combo() is not supported"
+            else -> "unknown descriptor function; expected $expected"
+        }
+    )
 
     private fun parseShWrapped(inner: String): Descriptor.ShWpkh {
         val openIdx = inner.indexOf('(')
@@ -69,7 +78,7 @@ internal object DescriptorParser {
         val innerName = inner.substring(0, openIdx)
         if (innerName != "wpkh") {
             throw DescriptorException.Unsupported(
-                "only sh(wpkh(...)) is supported within sh(); got sh($innerName(...))"
+                "only sh(wpkh(...)) is supported within sh()"
             )
         }
         val keyText = inner.substring(openIdx + 1, inner.length - 1)

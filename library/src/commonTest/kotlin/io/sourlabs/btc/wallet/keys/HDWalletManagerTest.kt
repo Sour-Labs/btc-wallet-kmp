@@ -2,9 +2,7 @@ package io.sourlabs.btc.wallet.keys
 
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.DeterministicWallet
-import io.sourlabs.btc.wallet.api.BitcoinKit
 import io.sourlabs.btc.wallet.api.WalletInitializationException
-import io.sourlabs.btc.wallet.core.WalletConfig
 import io.sourlabs.btc.wallet.descriptors.Descriptor
 import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import io.sourlabs.btc.wallet.descriptors.MultisigDescriptor
@@ -415,15 +413,14 @@ class HDWalletManagerTest {
         assertTrue(wallet.isWatchOnly)
     }
 
+    /** For a descriptor built by hand: in a descriptor string, the parser refuses such a key. */
     @Test
     fun multisigRejectsAnyCosignerThatCannotBeDecoded() {
         val valid = HDWalletManager.fromMnemonic(testMnemonic).accountXpub.encode(testnet = false)
         val badChecksum = valid.dropLast(1) + if (valid.last() == '1') '2' else '1'
         for (keys in listOf(listOf(valid, badChecksum), listOf(badChecksum, valid))) {
-            val body = "wsh(sortedmulti(2,${keys[0]}/0/*,${keys[1]}/0/*))"
-            val config = WalletConfig.WatchOnlyDescriptor("$body#${DescriptorChecksum.compute(body)}")
-            val ex = assertFailsWith<WalletInitializationException> { BitcoinKit.builder(config).build() }
-            assertTrue(ex.message!!.contains("checksum"), "was ${ex.message}")
+            val ex = assertFailsWith<WalletInitializationException> { multisigManager(keys, Network.MAINNET) }
+            assertTrue(ex.message!!.contains("Not a valid extended public key"), "was ${ex.message}")
         }
     }
 
@@ -455,5 +452,37 @@ class HDWalletManagerTest {
         val wallet = HDWalletManager.fromDescriptor("$body#${DescriptorChecksum.compute(body)}")
         assertEquals(Purpose.BIP44, wallet.purpose)
         assertEquals(Network.MAINNET, wallet.network)
+    }
+
+    @Test
+    fun malformedExtendedKeyErrorsDoNotQuoteTheKey() {
+        val xprv = accountXprvFor(Purpose.BIP84, Network.MAINNET)
+        val mistyped = xprv.dropLast(1) + if (xprv.last() == 'a') 'b' else 'a'
+        val malformed = listOf(mistyped, xprv.dropLast(1) + "0", xprv.take(20), "", testMnemonic.joinToString(" "))
+
+        val errors = malformed.map { key ->
+            assertFailsWith<Exception> { HDWalletManager.fromExtendedPrivateKey(key) }
+        } + (malformed + xprv).map { key -> // A valid xprv is no public key.
+            assertFailsWith<Exception> { HDWalletManager.fromExtendedPublicKey(key) }
+        }
+
+        // The stack trace also holds the messages of the causes.
+        val traces = errors.map { it.stackTraceToString() }
+        assertEquals(emptyList(), traces.filter { xprv.take(12) in it || "abandon" in it }.map { it.lines().first() })
+        assertTrue(errors.all { it is WalletInitializationException }, "wrong type: $errors")
+        // The last input is a valid key of the other kind, so the error must name that case.
+        assertTrue("not a private key" in errors.last().message!!, errors.last().message)
+    }
+
+    @Test
+    fun invalidMnemonicErrorsDoNotQuoteTheWords() {
+        val badChecksum = List(12) { "abandon" }
+        val badWord = testMnemonic.dropLast(1) + "secretword"
+        val errors = listOf(badChecksum, badWord).map { words ->
+            assertFailsWith<IllegalArgumentException> { HDWalletManager.fromMnemonic(words) }
+        }
+        val traces = errors.map { it.stackTraceToString() }
+        assertEquals(emptyList(), traces.filter { "abandon" in it || "secretword" in it })
+        assertTrue("word 12 " in errors.last().message!!, errors.last().message)
     }
 }

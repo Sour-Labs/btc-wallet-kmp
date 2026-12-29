@@ -189,12 +189,10 @@ class HDWalletManager private constructor(
             account: Int = 0
         ): HDWalletManager {
             val version = ExtendedKeyVersion.ofPrivateKey(accountExtendedPrivateKey)
-                ?: throw unsupportedPrefix("private", ExtendedKeyVersion.privatePrefixes)
+                ?: throw ExtendedKeyDecoder.invalidPrivateKey()
             requireMatchingNetwork(version, accountExtendedPrivateKey, network)
             requireMatchingPurpose(version, accountExtendedPrivateKey, purpose)
-            val accountKey = decodeKey("private") {
-                ExtendedPrivateKey.decode(accountExtendedPrivateKey).second
-            }
+            val accountKey = ExtendedKeyDecoder.privateKey(accountExtendedPrivateKey)
             requireAccountDepth(accountKey.depth, isPrivate = true, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = accountKey,
@@ -301,7 +299,8 @@ class HDWalletManager private constructor(
         private fun fromMultisigPlaceholder(descriptor: MultisigDescriptor): HDWalletManager {
             val cosigners = descriptor.keys.map { it.extendedPublicKey }
             // Addresses derive from every cosigner, so a bad one must fail here and not in
-            // the first sync. Its depth is free: the descriptor's path starts at the key.
+            // the first sync. The parser decodes them too, but a descriptor built by hand
+            // skips it. The depth is free: the descriptor's path starts at the key.
             cosigners.drop(1).forEach { decodePublicKeyFor(descriptor.network, it) }
             return watchOnly(
                 extendedPublicKey = cosigners.first(),
@@ -331,33 +330,15 @@ class HDWalletManager private constructor(
         /** The key's version, once its prefix is known to be public and to fit [network]. */
         private fun requirePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedKeyVersion {
             val version = ExtendedKeyVersion.ofPublicKey(extendedPublicKey)
-                ?: throw unsupportedPrefix("public", ExtendedKeyVersion.publicPrefixes)
+                ?: throw ExtendedKeyDecoder.invalidPublicKey()
             requireMatchingNetwork(version, extendedPublicKey, network)
             return version
         }
 
         private fun decodePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedPublicKey {
             requirePublicKeyFor(network, extendedPublicKey)
-            return decodeKey("public") { ExtendedPublicKey.decode(extendedPublicKey).second }
+            return ExtendedKeyDecoder.publicKey(extendedPublicKey)
         }
-
-        // The message doesn't quote the input: it can be a secret pasted by mistake.
-        private fun unsupportedPrefix(kind: String, supported: String) =
-            WalletInitializationException("Expected an extended $kind key that starts with $supported.")
-
-        /**
-         * Run [decode], and report a key that it refuses as ours. The original exception
-         * is not the cause: bitcoin-kmp quotes the whole key in its message, and a private
-         * key with one wrong character must not reach a log.
-         */
-        private inline fun <T> decodeKey(kind: String, decode: () -> T): T =
-            try {
-                decode()
-            } catch (_: Exception) {
-                throw WalletInitializationException(
-                    "The extended $kind key is not valid: it has a wrong character, length or checksum."
-                )
-            }
 
         private fun requireMatchingNetwork(version: ExtendedKeyVersion, key: String, network: Network) {
             if (version.isMainnet != (network == Network.MAINNET)) {

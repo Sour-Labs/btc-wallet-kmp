@@ -53,9 +53,24 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `WalletInitializationException` is not a subclass of it. An app that catches
   `IllegalArgumentException` to report a mistyped key must now catch
   `WalletInitializationException`. The new message does not quote the key.
-- **Breaking: every cosigner key of a multisig descriptor is decoded when the wallet is
-  built.** An invalid key after the first one used to pass `build()` and fail later,
-  when the first address was derived.
+  An invalid key in a descriptor string throws `DescriptorException` (see Security).
+- **Breaking: `HDWalletManager.fromOutputDescriptor` decodes every cosigner key of a
+  `MultisigDescriptor` built by hand.** For an invalid key after the first one it now
+  throws `WalletInitializationException`. Such a key used to fail later, when the first
+  address was derived.
+
+### Security
+
+- `toString()` of every `WalletConfig` now prints `***` for the mnemonic, passphrase,
+  seed, extended key or descriptor, so a config in a log line or a string template
+  does not show them. This covers `toString()` only: the properties still hold the
+  secrets, so do not pass a config to a serializer that reads its properties.
+- Errors for a malformed descriptor, extended key or mnemonic no longer quote the
+  input, which can be a secret that the user pasted. A malformed extended key now
+  throws `WalletInitializationException`, in place of bitcoin-kmp's own exception.
+- The descriptor parsers now decode every key, so a malformed key in a descriptor throws
+  `DescriptorException.Malformed` at parse time, also for the later keys of a multisig
+  descriptor, which failed only when the wallet derived its first address.
 
 ### Fixed
 
