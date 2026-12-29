@@ -26,7 +26,7 @@ class TransactionProcessor(
 ) {
     /**
      * Process transactions for an address and update storage.
-     * @return list of new or updated transactions
+     * @return list of new transactions, without the stored ones that it updated
      */
     suspend fun processTransactions(
         address: String,
@@ -100,6 +100,8 @@ class TransactionProcessor(
         apiTx: ApiTransaction,
         currentBlockHeight: Int
     ): WalletTransaction? {
+        val impact = walletImpact(apiTx)
+
         // Check if we already have this transaction
         val existing = transactionStorage.getTransaction(apiTx.txid)
         if (existing != null) {
@@ -111,9 +113,45 @@ class TransactionProcessor(
                     apiTx.status.blockTime ?: 0
                 )
             }
+            if (impact != null && (existing.type != impact.type || existing.amount != impact.amount)) {
+                // It was stored before the wallet derived all of its keys. Read it
+                // again first, to keep the confirmation that was saved above.
+                transactionStorage.getTransaction(apiTx.txid)?.let {
+                    transactionStorage.saveTransaction(
+                        it.copy(type = impact.type, amount = impact.amount, fee = impact.fee)
+                    )
+                }
+            }
             return null // Already processed
         }
 
+        if (impact == null) return null
+
+        val status = if (apiTx.status.confirmed) {
+            TransactionStatus.CONFIRMED
+        } else {
+            TransactionStatus.RELAYED
+        }
+
+        return WalletTransaction(
+            txId = apiTx.txid,
+            transaction = buildTransaction(apiTx),
+            blockHeight = apiTx.status.blockHeight,
+            timestamp = apiTx.status.blockTime,
+            status = status,
+            type = impact.type,
+            amount = impact.amount,
+            fee = impact.fee
+        )
+    }
+
+    private class WalletImpact(val type: TransactionType, val amount: Long, val fee: Long?)
+
+    /**
+     * What [apiTx] does to the wallet's funds, by the keys derived so far.
+     * Null when no input or output of it is ours.
+     */
+    private suspend fun walletImpact(apiTx: ApiTransaction): WalletImpact? {
         // Calculate net amount for the wallet
         var inputAmount = 0L
         var outputAmount = 0L
@@ -159,20 +197,7 @@ class TransactionProcessor(
             else -> TransactionType.SELF
         }
 
-        val status = if (apiTx.status.confirmed) {
-            TransactionStatus.CONFIRMED
-        } else {
-            TransactionStatus.RELAYED
-        }
-
-        val transaction = buildTransaction(apiTx)
-
-        return WalletTransaction(
-            txId = apiTx.txid,
-            transaction = transaction,
-            blockHeight = apiTx.status.blockHeight,
-            timestamp = apiTx.status.blockTime,
-            status = status,
+        return WalletImpact(
             type = type,
             amount = netAmount,
             fee = if (type != TransactionType.INCOMING) apiTx.fee else null

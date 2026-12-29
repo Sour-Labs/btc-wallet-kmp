@@ -83,6 +83,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `BitcoinKit.scanWallet` does. Unused addresses before it used to count too, so a
   wallet that had skipped addresses could miss coins for good. An existing wallet
   derives the missing keys when it starts, and its next full sync scans them.
+- A stored transaction now gets the correct type, amount and fee when the sync scans an
+  address of it that the wallet had not derived before. A restore could keep a payment
+  with its change counted as spent, or a spend shown as incoming, for good.
 - `BitcoinKit.scanWallet` now validates the mnemonic and throws
   `IllegalArgumentException` when it is not a valid English BIP-39 mnemonic. A
   mistyped seed phrase used to scan as an empty wallet.

@@ -15,6 +15,8 @@ import io.sourlabs.btc.wallet.keys.HdWalletKeySource
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
 import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
+import io.sourlabs.btc.wallet.models.TransactionStatus
+import io.sourlabs.btc.wallet.models.TransactionType
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -39,8 +41,11 @@ class SyncManagerGapConvergenceTest {
         gapLimit,
     )
 
-    /** An explorer on which each address that [isUsed] accepts holds one confirmed coin of [COIN] sats. */
-    private fun explorerClient(isUsed: (address: String) -> Boolean) = HttpClient(
+    /**
+     * An explorer that holds [txs], whose outputs are all spent, and on which each other
+     * address that [isUsed] accepts holds one confirmed coin of [COIN] sats.
+     */
+    private fun explorerClient(txs: List<FakeTx>, isUsed: (address: String) -> Boolean) = HttpClient(
         MockEngine { request ->
             val path = request.url.encodedPath
             val address = path.removePrefix("/address/").substringBefore('/')
@@ -48,7 +53,11 @@ class SyncManagerGapConvergenceTest {
             // Any unique 32-byte hex string serves as a txid.
             val txid = address.encodeToByteArray().joinToString("") { it.toString(16) }.takeLast(64)
             val status = """{"confirmed":true,"block_height":90,"block_hash":"b","block_time":1}"""
+            val history = txs.filter { tx -> (tx.inputs + tx.outputs).any { it.first == address } }
             val body = when {
+                history.isNotEmpty() && path.endsWith("/utxo") -> "[]"
+                history.isNotEmpty() && path.contains("/txs/chain") ->
+                    history.joinToString(",", "[", "]") { it.json(status) }
                 path == "/blocks" ->
                     """[{"id":"b100","height":100,"version":1,"timestamp":1,"tx_count":1,"size":1,""" +
                         """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1,"difficulty":1}]"""
@@ -62,7 +71,7 @@ class SyncManagerGapConvergenceTest {
                 }
                 else -> {
                     probes[address] = (probes[address] ?: 0) + 1
-                    val count = if (used) 1 else 0
+                    val count = if (used) 1 else history.size
                     fun stats(n: Int) = """{"funded_txo_count":$n,"funded_txo_sum":${n * COIN},""" +
                         """"spent_txo_count":0,"spent_txo_sum":0,"tx_count":$n}"""
                     """{"address":"$address","chain_stats":${stats(count)},"mempool_stats":${stats(0)}}"""
@@ -75,14 +84,39 @@ class SyncManagerGapConvergenceTest {
         expectSuccess = true
     }
 
+    /** A confirmed transaction between (address, sats) pairs. */
+    private inner class FakeTx(
+        val txid: String,
+        val inputs: List<Pair<String, Long>>,
+        val outputs: List<Pair<String, Long>>,
+    ) {
+        private fun output(entry: Pair<String, Long>): String {
+            val script = converter.addressToScriptPubKey(entry.first)!!
+                .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+            return """{"scriptpubkey":"$script","scriptpubkey_address":"${entry.first}","value":${entry.second}}"""
+        }
+
+        fun json(status: String): String {
+            val vin = inputs.joinToString(",") { """{"txid":"${"0".repeat(64)}","vout":0,"prevout":${output(it)}}""" }
+            val vout = outputs.joinToString(",") { output(it) }
+            val fee = inputs.sumOf { it.second } - outputs.sumOf { it.second }
+            return """{"txid":"$txid","version":2,"locktime":0,"vin":[$vin],"vout":[$vout],""" +
+                """"size":1,"weight":1,"fee":$fee,"status":$status}"""
+        }
+    }
+
     /** Restore a wallet and run exactly one full sync. */
-    private suspend fun TestScope.restore(gapLimit: Int, isUsed: (address: String) -> Boolean): PublicKeyManager {
+    private suspend fun TestScope.restore(
+        gapLimit: Int,
+        txs: List<FakeTx> = emptyList(),
+        isUsed: (address: String) -> Boolean,
+    ): PublicKeyManager {
         val keys = keyManager(gapLimit)
         keys.initialize()
         val manager = SyncManager(
             keys, converter, storage.transactionStorage, storage.unspentOutputStorage, storage.blockInfoStorage,
             listOf(SyncConfig.CustomApi("https://explorer.test")),
-            newHttpClient = { explorerClient(isUsed) },
+            newHttpClient = { explorerClient(txs, isUsed) },
         )
         manager.start(backgroundScope, SyncMode.OneShot)
         assertIs<SyncState.Synced>(manager.syncState.first { it is SyncState.Synced || it is SyncState.Error })
@@ -119,6 +153,37 @@ class SyncManagerGapConvergenceTest {
         assertEquals(internal, keys.getInternalPublicKeys().filter { it.isUsed }.map { it.index }.sorted())
         assertEquals(6 * COIN, storage.unspentOutputStorage.getAllUtxos().sumOf { it.value })
         assertEquals(65, keys.getExternalPublicKeys().maxOf { it.index }, "20 unused keys follow the last used one")
+    }
+
+    @Test
+    fun aTransactionStoredBeforeItsKeysWereDerivedGetsTheRightAmount() = runTest {
+        // Pass 1 knows the receive key, and change keys only up to index 19.
+        val receive = addresses(isExternal = true, listOf(0)).single()
+        val knownChange = addresses(isExternal = false, listOf(19)).single()
+        val lateChange = addresses(isExternal = false, listOf(25)).single()
+        val foreign = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+        val payment = FakeTx(
+            "a".repeat(64),
+            inputs = listOf(receive to 1_000_000L),
+            outputs = listOf(foreign to 100_000L, lateChange to 899_000L),
+        )
+        val spendOfLateChange = FakeTx(
+            "b".repeat(64),
+            inputs = listOf(lateChange to 899_000L),
+            outputs = listOf(foreign to 500_000L, receive to 398_000L),
+        )
+        restore(gapLimit = 20, txs = listOf(payment, spendOfLateChange)) { it == knownChange }
+
+        val storedPayment = storage.transactionStorage.getTransaction(payment.txid)!!
+        assertEquals(TransactionType.OUTGOING, storedPayment.type)
+        assertEquals(-101_000L, storedPayment.amount)
+
+        val storedSpend = storage.transactionStorage.getTransaction(spendOfLateChange.txid)!!
+        assertEquals(TransactionType.OUTGOING, storedSpend.type, "looks incoming until the key of its input is known")
+        assertEquals(-501_000L, storedSpend.amount)
+        assertEquals(1_000L, storedSpend.fee)
+        assertEquals(TransactionStatus.CONFIRMED, storedSpend.status)
+        assertEquals(90, storedSpend.blockHeight)
     }
 
     @Test
