@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
+import io.ktor.client.HttpClient
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -35,14 +36,29 @@ private val log = Logger.withTag("SyncManager")
 /**
  * Manages wallet synchronization with the blockchain.
  */
-class SyncManager(
+class SyncManager internal constructor(
     private val publicKeyManager: PublicKeyManager,
     private val addressConverter: AddressConverter,
     private val transactionStorage: TransactionStorage,
     private val utxoStorage: UnspentOutputStorage,
     private val blockInfoStorage: BlockInfoStorage,
-    private val syncConfigs: List<SyncConfig>
+    private val syncConfigs: List<SyncConfig>,
+    // For tests. Null makes BlockchainExplorerApi build its own client. A factory,
+    // because each explorer closes its client.
+    private val newHttpClient: () -> HttpClient?
 ) {
+    constructor(
+        publicKeyManager: PublicKeyManager,
+        addressConverter: AddressConverter,
+        transactionStorage: TransactionStorage,
+        utxoStorage: UnspentOutputStorage,
+        blockInfoStorage: BlockInfoStorage,
+        syncConfigs: List<SyncConfig>
+    ) : this(
+        publicKeyManager, addressConverter, transactionStorage, utxoStorage, blockInfoStorage, syncConfigs,
+        newHttpClient = { null }
+    )
+
     init {
         require(syncConfigs.isNotEmpty()) { "At least one SyncConfig must be provided" }
     }
@@ -70,6 +86,11 @@ class SyncManager(
     // INCREMENTAL_FAILURE_TOLERANCE. Reset to 0 on any clean poll and on start().
     private var consecutiveIncrementalFailures = 0
 
+    // Set while the last full sync missed some addresses. Only a full sync reads
+    // every address, so only a full sync replaces it: a poll or a restart in
+    // IncrementalOnly must not turn a partial sync into a clean Synced.
+    private var partialSyncWarning: SyncState.Warning? = null
+
     private val baseUrl: String
         get() = when (val config = activeSyncConfig) {
             is SyncConfig.MempoolSpace -> config.baseUrl
@@ -78,8 +99,8 @@ class SyncManager(
         }
 
     private fun buildApi(): BlockchainExplorerApi = when (val config = activeSyncConfig) {
-        is SyncConfig.BlockStream -> BlockchainExplorerApi(config)
-        else -> BlockchainExplorerApi(baseUrl)
+        is SyncConfig.BlockStream -> BlockchainExplorerApi(config, newHttpClient())
+        else -> BlockchainExplorerApi(baseUrl, newHttpClient())
     }
 
     private val pollingInterval: Long
@@ -145,7 +166,7 @@ class SyncManager(
                         api = buildApi()
 
                         val syncTime = Clock.System.now().toEpochMilliseconds()
-                        _syncState.value = SyncState.Synced(syncTime)
+                        _syncState.value = SyncState.Synced(syncTime, listOfNotNull(partialSyncWarning))
                         _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
 
                         pollLoop()
@@ -360,6 +381,7 @@ class SyncManager(
         log.i { "Full sync: syncing $totalAddresses addresses (${externalKeys.size} external + ${internalKeys.size} internal)" }
         var processed = 0
         var errors = 0
+        var firstError: Exception? = null
 
         // Sync each address
         for (key in allKeys) {
@@ -376,14 +398,22 @@ class SyncManager(
                 throw e
             } catch (e: Exception) {
                 errors++
+                if (firstError == null) firstError = e
                 log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
             }
 
             processed++
         }
 
+        partialSyncWarning = if (errors == 0) null else SyncState.Warning(
+            configName = activeSyncConfig::class.simpleName ?: "Unknown",
+            message = "$errors of $totalAddresses addresses failed to sync",
+            cause = firstError,
+            failedAddresses = errors
+        )
+
         val syncTime = Clock.System.now().toEpochMilliseconds()
-        _syncState.value = SyncState.Synced(syncTime, warnings)
+        _syncState.value = SyncState.Synced(syncTime, warnings + listOfNotNull(partialSyncWarning))
         _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
 
         // Emit balance update
@@ -552,7 +582,7 @@ class SyncManager(
                 if (_syncState.value is SyncState.Error) {
                     log.i { "Incremental sync: recovered from prior error, state → Synced" }
                     val syncTime = Clock.System.now().toEpochMilliseconds()
-                    _syncState.value = SyncState.Synced(syncTime)
+                    _syncState.value = SyncState.Synced(syncTime, listOfNotNull(partialSyncWarning))
                     _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
                 }
             }

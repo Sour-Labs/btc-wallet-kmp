@@ -331,7 +331,11 @@ wallet.syncState.collect { state ->
     when (state) {
         is SyncState.NotSynced -> println("Not synced")
         is SyncState.Syncing -> println("Syncing: ${(state.progress * 100).toInt()}%")
-        is SyncState.Synced -> println("Synced at ${state.lastSyncTime}")
+        is SyncState.Synced -> {
+            // Above 0 when some addresses could not be read: the balance may miss funds.
+            val failed = state.warnings.sumOf { it.failedAddresses }
+            println("Synced at ${state.lastSyncTime}, $failed addresses failed")
+        }
         is SyncState.Error -> println("Sync error: ${state.message}")
     }
 }

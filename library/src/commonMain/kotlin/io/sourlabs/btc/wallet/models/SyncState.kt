@@ -25,16 +25,18 @@ sealed class SyncState {
     ) : SyncState()
 
     /**
-     * Wallet is fully synced.
+     * The sync finished. It is complete unless a warning has [Warning.failedAddresses]
+     * above 0: the balance and the history can then miss what those addresses hold.
      */
     data class Synced(
         /**
-         * Timestamp of last successful sync.
+         * Timestamp of the last sync that finished.
          */
         val lastSyncTime: Long,
 
         /**
-         * Warnings about sync configurations that failed before a fallback succeeded.
+         * Warnings about sync configurations that failed before a fallback succeeded,
+         * and about addresses that could not be synced (see [Warning.failedAddresses]).
          * Empty when the primary config worked without issues.
          */
         val warnings: List<Warning> = emptyList()
@@ -42,15 +44,16 @@ sealed class SyncState {
         /**
          * True if one or more sync configurations failed before a fallback succeeded.
          */
-        val usedFallback: Boolean get() = warnings.isNotEmpty()
+        val usedFallback: Boolean get() = warnings.any { it.failedAddresses == 0 }
     }
 
     /**
-     * A sync configuration that failed during fallback.
+     * A sync configuration that failed during fallback, or that finished a sync
+     * without some of the addresses.
      */
     data class Warning(
         /**
-         * Simple name of the SyncConfig that failed (e.g. "MempoolSpace", "BlockStream").
+         * Simple name of the SyncConfig that had the problem (e.g. "MempoolSpace", "BlockStream").
          */
         val configName: String,
 
@@ -62,7 +65,13 @@ sealed class SyncState {
         /**
          * The underlying exception if available.
          */
-        val cause: Throwable? = null
+        val cause: Throwable? = null,
+
+        /**
+         * How many addresses the sync could not update. 0 when the whole
+         * configuration failed and a fallback took over.
+         */
+        val failedAddresses: Int = 0
     )
 
     /**

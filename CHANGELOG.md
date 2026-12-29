@@ -30,6 +30,12 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   could end the gap-limit walk early and miss funds. It now probes the same address
   again, with backoff, and throws `ScanException` after `maxConsecutiveFailures`
   failures in a row on that address.
+- A full sync that could not update some addresses no longer ends in a clean
+  `SyncState.Synced`. Its `warnings` now hold a `SyncState.Warning` whose new
+  `failedAddresses` gives the count (and whose `cause` is the first failure), so an app
+  can tell that the balance may miss funds. The warning stays until a full sync reads
+  every address. `Synced.usedFallback` ignores it: it is still true only when a
+  configuration failed and a fallback took over.
 
 ## [0.7.1] - 2026-09-28
 
