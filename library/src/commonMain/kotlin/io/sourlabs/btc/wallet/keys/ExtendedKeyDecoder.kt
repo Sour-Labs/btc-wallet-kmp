@@ -22,19 +22,25 @@ internal object ExtendedKeyDecoder {
 
     /** @throws WalletInitializationException if [key] is not an extended public key. */
     fun publicKey(key: String): ExtendedPublicKey =
-        publicKeyOrNull(key) ?: throw WalletInitializationException(
-            "Not a valid extended public key (xpub/ypub/zpub/tpub/upub/vpub); " +
-                "check it for typos, and that it is not a private key"
-        )
+        publicKeyOrNull(key) ?: throw invalidPublicKey()
 
     /** @throws WalletInitializationException if [key] is not an extended private key. */
     fun privateKey(key: String): ExtendedPrivateKey =
         try {
             ExtendedPrivateKey.decode(key).second
         } catch (_: Exception) {
-            throw WalletInitializationException(
-                "Not a valid extended private key (xprv/yprv/zprv/tprv/uprv/vprv); " +
-                    "check it for typos, and that it is not a public key"
-            )
+            throw invalidPrivateKey()
         }
+
+    /** The error for a key that does not decode, or has no supported public prefix. */
+    fun invalidPublicKey() = WalletInitializationException(
+        "Not a valid extended public key (${ExtendedKeyVersion.publicPrefixes}); " +
+            "check it for typos, and that it is not a private key"
+    )
+
+    /** The error for a key that does not decode, or has no supported private prefix. */
+    fun invalidPrivateKey() = WalletInitializationException(
+        "Not a valid extended private key (${ExtendedKeyVersion.privatePrefixes}); " +
+            "check it for typos, and that it is not a public key"
+    )
 }
