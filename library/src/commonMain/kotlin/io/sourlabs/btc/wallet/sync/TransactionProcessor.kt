@@ -127,7 +127,7 @@ class TransactionProcessor(
             // Check if this input is from our wallet
             val addressInfo = addressConverter.parseAddress(prevAddress)
             if (addressInfo != null) {
-                val key = findWalletKey(addressInfo.scriptPubKey, addressInfo.scriptType)
+                val key = findWalletKey(addressInfo.scriptPubKey)
                 if (key != null) {
                     inputAmount += prevout.value
                     isOurs = true
@@ -141,7 +141,7 @@ class TransactionProcessor(
 
             val addressInfo = addressConverter.parseAddress(address)
             if (addressInfo != null) {
-                val key = findWalletKey(addressInfo.scriptPubKey, addressInfo.scriptType)
+                val key = findWalletKey(addressInfo.scriptPubKey)
                 if (key != null) {
                     outputAmount += vout.value
                     isOurs = true
@@ -244,68 +244,23 @@ class TransactionProcessor(
     }
 
     /**
-     * Hex-keyed lookup tables built lazily from the wallet's keys the first time
-     * a lookup is needed in this processor. Each [TransactionProcessor] handles
-     * one address, so the indices stay fresh for the lifetime of one
-     * [processTransactions] / [processUtxos] call — by the time the next address
-     * is synced, the next processor is built and re-reads the key set.
+     * The wallet's keys by the hex of their scriptPubKey. Built the first time a
+     * lookup is needed in this processor, with one script derivation per key. Each
+     * [TransactionProcessor] handles one address, so the index stays fresh for the
+     * lifetime of one [processTransactions] call: for the next address, a new
+     * processor is built and re-reads the key set.
      *
-     * Pre-PR-10: every vin/vout lookup either linear-scanned the wallet's keys by
-     * pubkey-hash (O(N) per call) or recomputed every key's scriptPubKey to
-     * compare bytes (O(N) script derivations per call). For a wallet with K
-     * keys processing T txs with V vins+vouts each, the old code did K·T·V
-     * derivations per address. The new code does K script derivations *once*
-     * for the index and then K-keyed lookups.
+     * The whole script must match, not only a pubkey hash in it: the wallet scans
+     * one script type, so a coin sent to the same key under another type has left it.
      */
-    private var walletKeysByPubKeyHash: Map<String, WalletPublicKey>? = null
     private var walletKeysByScriptPubKey: Map<String, WalletPublicKey>? = null
 
-    private suspend fun ensureKeyIndices() {
-        if (walletKeysByPubKeyHash != null) return
-        val keys = publicKeyManager.getAllPublicKeys()
-        walletKeysByPubKeyHash = keys.associateBy { it.publicKeyHash.toHexKey() }
-        walletKeysByScriptPubKey = keys.associateBy {
-            addressConverter.createScriptPubKey(it).toHexKey()
-        }
-    }
-
-    private suspend fun findWalletKey(scriptPubKey: ByteArray, scriptType: ScriptType): WalletPublicKey? {
-        ensureKeyIndices()
-        val pubKeyHash = extractPubKeyHash(scriptPubKey, scriptType)
-        if (pubKeyHash != null) {
-            // P2PKH and P2WPKH put the hash160 of the pubkey directly in the
-            // scriptPubKey, so the index is keyed on that hash.
-            walletKeysByPubKeyHash!![pubKeyHash.toHexKey()]?.let { return it }
-        }
-        // P2SH variants and P2TR don't expose a pubkey hash in their scriptPubKey;
-        // fall back to a direct scriptPubKey-bytes match. Also acts as the
-        // catch-all for any future script type the extractor doesn't know yet.
-        return walletKeysByScriptPubKey!![scriptPubKey.toHexKey()]
-    }
-
-    /**
-     * Extract pubkey hash from scriptPubKey when the script embeds it directly.
-     */
-    private fun extractPubKeyHash(scriptPubKey: ByteArray, scriptType: ScriptType): ByteArray? {
-        return when (scriptType) {
-            ScriptType.P2PKH -> {
-                // OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG
-                scriptPubKey.sliceArray(3 until 23)
-            }
-            ScriptType.P2WPKH -> {
-                // OP_0 <20 bytes>
-                scriptPubKey.sliceArray(2 until 22)
-            }
-            // P2SH and its wrapped variants put the hash160 of the redeem script
-            // (not the pubkey) into the scriptPubKey; P2TR puts the tweaked
-            // x-only pubkey; P2WSH puts the sha256 of the witness script. None
-            // of these yield a direct pubkey hash to look up — fall through to
-            // the scriptPubKey-bytes index instead.
-            ScriptType.P2SH,
-            ScriptType.P2SH_P2WPKH,
-            ScriptType.P2TR,
-            ScriptType.P2WSH -> null
-        }
+    private suspend fun findWalletKey(scriptPubKey: ByteArray): WalletPublicKey? {
+        val index = walletKeysByScriptPubKey
+            ?: publicKeyManager.getAllPublicKeys()
+                .associateBy { addressConverter.createScriptPubKey(it).toHexKey() }
+                .also { walletKeysByScriptPubKey = it }
+        return index[scriptPubKey.toHexKey()]
     }
 
     private fun ByteArray.toHexKey(): String = buildString(size * 2) {

@@ -74,6 +74,25 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
+- One full sync now finds every address of a restored wallet that is within the gap
+  limit. It also scans the keys that it derives when a used address extends the gap,
+  and repeats until no new keys appear (at most 50 passes; the next full sync scans
+  what is left). These keys used to wait for the next full sync, so the balance could
+  read too low and the receive address could be one that was used before.
+- The gap limit is now counted from the last used address, as in BIP-44 and as
+  `BitcoinKit.scanWallet` does. Unused addresses before it used to count too, so a
+  wallet that had skipped addresses could miss coins for good. An existing wallet
+  derives the missing keys when it starts, and its next full sync scans them.
+- A restore now stores each transaction with the correct type, amount and fee. A full
+  sync first finds all the used addresses, and only then reads their transactions. It
+  used to store a transaction before it had derived all the keys in it, so a payment
+  could keep its change counted as spent, or a spend could show as incoming.
+  Transactions that an earlier version stored wrong stay as they are. To correct them,
+  call `clearData()` and then `start()`, which reads the whole history again.
+- A payment to the same key under another script type, such as from a `BIP44` wallet to
+  the `BIP84` wallet of the same extended key, now counts as spent. The sync used to
+  count it as the wallet's own output and show only the fee. Rows that are already
+  stored need the same `clearData()` and `start()`.
 - `BitcoinKit.scanWallet` now validates the mnemonic and throws
   `IllegalArgumentException` when it is not a valid English BIP-39 mnemonic. A
   mistyped seed phrase used to scan as an empty wallet.
@@ -91,7 +110,8 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - A full sync in which every address failed now counts as a failure. At a start it moves
   on to the next fallback configuration, or ends in `SyncState.Error`.
 - `failedAddresses` also counts the addresses that a cancelled full sync at a new block
-  did not reach, and every address on a start in `IncrementalOnly` with no earlier sync.
+  did not finish, the new addresses that a full sync leaves for the next one after 50
+  passes, and every address on a start in `IncrementalOnly` with no earlier sync.
 - A `refresh()` whose caller is cancelled no longer leaves the state at `Syncing`.
 - `Synced.usedFallback` stays true for as long as the fallback is in use. A poll or a
   `refresh()` used to reset it. Warnings about addresses do not set it.

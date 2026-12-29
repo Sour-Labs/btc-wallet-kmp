@@ -273,7 +273,7 @@ class SyncManagerPartialSyncTest {
         onRequest = {}
 
         manager.start(backgroundScope, SyncMode.IncrementalOnly)
-        assertEquals(2, manager.awaitSynced().failedAddresses, "two of the four were read")
+        assertEquals(4, manager.awaitSynced().failedAddresses, "it stores nothing until all are probed")
         height++
         manager.syncState.first { it is SyncState.Synced && it.failedAddresses == 0 }
         manager.stop()
@@ -383,7 +383,7 @@ class SyncManagerPartialSyncTest {
         polls.runOne()
         val after = assertIs<SyncState.Synced>(manager.syncState.value)
         assertEquals(before.lastSyncTime, after.lastSyncTime)
-        assertEquals(2, after.failedAddresses)
+        assertEquals(4, after.failedAddresses)
         manager.stop()
     }
 
@@ -424,13 +424,13 @@ class SyncManagerPartialSyncTest {
         assertEquals<SyncState>(before, manager.syncState.value)
         manager.stop()
 
-        // At a new block, the addresses that it did not reach count as unread.
+        // At a new block, no address counts as read until all are probed.
         onRequest = {}
         manager.start(backgroundScope, SyncMode.Continuous)
         manager.awaitSynced()
         height++
         cancelRefreshAtThirdAddress()
-        assertEquals(2, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals(4, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
         manager.stop()
     }
 

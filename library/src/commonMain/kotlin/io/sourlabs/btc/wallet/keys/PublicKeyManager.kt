@@ -6,8 +6,8 @@ import io.sourlabs.btc.wallet.storage.PublicKeyStorage
 
 /**
  * Manages the pool of public keys for the wallet with gap limit support.
- * Ensures there are always [gapLimit] unused keys available in both
- * external (receive) and internal (change) chains.
+ * Ensures there are always [gapLimit] unused keys after the last used one in
+ * both external (receive) and internal (change) chains.
  *
  * The actual derivation strategy — single-key BIP-44/49/84/86 or multisig
  * `wsh(sortedmulti)` — is injected via [keySource]. The gap-limit scanner here
@@ -158,17 +158,14 @@ class PublicKeyManager(
     }
 
     private suspend fun fillGap(isExternal: Boolean) {
-        val unusedCount = storage.getUnusedKeys(isExternal).size
-        if (unusedCount >= gapLimit) return
-
+        // BIP-44 counts the gap from the last used key. Unused keys before it don't
+        // count: with them, a used address inside the gap limit could stay unknown.
         val existingKeys = storage.getKeys(isExternal)
-        val startIndex = (existingKeys.maxOfOrNull { it.index } ?: -1) + 1
-        val keysToGenerate = gapLimit - unusedCount
+        val lastIndex = existingKeys.maxOfOrNull { it.index } ?: -1
+        val lastUsedIndex = existingKeys.filter { it.isUsed }.maxOfOrNull { it.index } ?: -1
 
-        for (i in 0 until keysToGenerate) {
-            val index = startIndex + i
-            val key = deriveKey(isExternal, index)
-            storage.saveKey(key)
+        for (index in (lastIndex + 1)..(lastUsedIndex + gapLimit)) {
+            storage.saveKey(deriveKey(isExternal, index))
         }
     }
 
