@@ -176,7 +176,11 @@ class HDWalletManager private constructor(
          *     "m/${'$'}{purpose.value}'/${'$'}{network.coinType}'/${'$'}{account}'").encode(testnet)
          * ```
          *
-         * @throws WalletInitializationException if the key is malformed or not at account depth.
+         * @throws WalletInitializationException if the input is not a valid extended
+         *   private key, if the key is not at account depth, or if its version prefix
+         *   contradicts [network] or [purpose] (e.g. a `tprv` with [Network.MAINNET],
+         *   or a `zprv` with [Purpose.BIP44]). `xprv` and `tprv` are valid for every
+         *   purpose.
          */
         fun fromExtendedPrivateKey(
             accountExtendedPrivateKey: String,
@@ -184,6 +188,10 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
+            val version = ExtendedKeyVersion.ofPrivateKey(accountExtendedPrivateKey)
+                ?: throw ExtendedKeyDecoder.invalidPrivateKey()
+            requireMatchingNetwork(version, accountExtendedPrivateKey, network)
+            requireMatchingPurpose(version, accountExtendedPrivateKey, purpose)
             val accountKey = ExtendedKeyDecoder.privateKey(accountExtendedPrivateKey)
             requireAccountDepth(accountKey.depth, isPrivate = true, purpose, network, account)
             return HDWalletManager(
@@ -200,7 +208,11 @@ class HDWalletManager private constructor(
          * (BIP-32 depth 3). This matches the typical hardware wallet export
          * (xpub at `m/purpose'/coin'/account'`).
          *
-         * @throws WalletInitializationException if the key is malformed or not at account depth.
+         * @throws WalletInitializationException if the input is not a valid extended
+         *   public key, if the key is not at account depth, or if its version prefix
+         *   contradicts [network] or [purpose] (e.g. a `tpub` with [Network.MAINNET],
+         *   or a `zpub` with [Purpose.BIP44]). `xpub` and `tpub` are valid for every
+         *   purpose.
          */
         fun fromExtendedPublicKey(
             extendedPublicKey: String,
@@ -208,7 +220,19 @@ class HDWalletManager private constructor(
             network: Network = Network.MAINNET,
             account: Int = 0
         ): HDWalletManager {
-            val publicKey = ExtendedKeyDecoder.publicKey(extendedPublicKey)
+            val version = requirePublicKeyFor(network, extendedPublicKey)
+            requireMatchingPurpose(version, extendedPublicKey, purpose)
+            return watchOnly(extendedPublicKey, purpose, network, account)
+        }
+
+        /** Doesn't compare the prefix with [purpose]: a descriptor's key need not match it. */
+        private fun watchOnly(
+            extendedPublicKey: String,
+            purpose: Purpose,
+            network: Network,
+            account: Int,
+        ): HDWalletManager {
+            val publicKey = decodePublicKeyFor(network, extendedPublicKey)
             requireAccountDepth(publicKey.depth, isPrivate = false, purpose, network, account)
             return HDWalletManager(
                 accountPrivateKey = null,
@@ -223,10 +247,15 @@ class HDWalletManager private constructor(
          * Create a watch-only wallet from a parsed BIP-380 output descriptor.
          * The descriptor's wrapper picks the BIP purpose, the embedded extended
          * key picks the network, and the key origin (if present) picks the
-         * account index.
+         * account index. The wrapper decides the purpose even when the key has a
+         * SLIP-132 prefix of another one, so the prefix is not checked against it.
+         *
+         * @throws WalletInitializationException if the key is not a valid extended
+         *   public key at account depth, or if its version prefix contradicts the
+         *   descriptor's network (possible only for a [Descriptor] built by hand).
          */
         fun fromDescriptor(descriptor: Descriptor): HDWalletManager =
-            fromExtendedPublicKey(
+            watchOnly(
                 extendedPublicKey = descriptor.extendedPublicKey,
                 purpose = descriptor.purpose,
                 network = descriptor.network,
@@ -256,6 +285,10 @@ class HDWalletManager private constructor(
          * exists only so [BitcoinKit] can expose [network] / [purpose] /
          * [isWatchOnly] without a deeper refactor; signing paths short-circuit
          * on [isWatchOnly] before touching it.
+         *
+         * @throws WalletInitializationException as [fromDescriptor] does. For multisig,
+         *   every cosigner's key must be valid and fit the descriptor's network, but
+         *   only the first one must be at account depth.
          */
         fun fromOutputDescriptor(descriptor: OutputDescriptor): HDWalletManager =
             when (descriptor) {
@@ -264,9 +297,13 @@ class HDWalletManager private constructor(
             }
 
         private fun fromMultisigPlaceholder(descriptor: MultisigDescriptor): HDWalletManager {
-            val firstCosigner = descriptor.keys.first().extendedPublicKey
-            return fromExtendedPublicKey(
-                extendedPublicKey = firstCosigner,
+            val cosigners = descriptor.keys.map { it.extendedPublicKey }
+            // Addresses derive from every cosigner, so a bad one must fail here and not in
+            // the first sync. The parser decodes them too, but a descriptor built by hand
+            // skips it. The depth is free: the descriptor's path starts at the key.
+            cosigners.drop(1).forEach { decodePublicKeyFor(descriptor.network, it) }
+            return watchOnly(
+                extendedPublicKey = cosigners.first(),
                 purpose = descriptor.purpose,
                 network = descriptor.network,
                 account = descriptor.account,
@@ -288,6 +325,38 @@ class HDWalletManager private constructor(
             return DeterministicWallet.derivePrivateKey(
                 coinKey, DeterministicWallet.hardened(account.toLong())
             )
+        }
+
+        /** The key's version, once its prefix is known to be public and to fit [network]. */
+        private fun requirePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedKeyVersion {
+            val version = ExtendedKeyVersion.ofPublicKey(extendedPublicKey)
+                ?: throw ExtendedKeyDecoder.invalidPublicKey()
+            requireMatchingNetwork(version, extendedPublicKey, network)
+            return version
+        }
+
+        private fun decodePublicKeyFor(network: Network, extendedPublicKey: String): ExtendedPublicKey {
+            requirePublicKeyFor(network, extendedPublicKey)
+            return ExtendedKeyDecoder.publicKey(extendedPublicKey)
+        }
+
+        private fun requireMatchingNetwork(version: ExtendedKeyVersion, key: String, network: Network) {
+            if (version.isMainnet != (network == Network.MAINNET)) {
+                val keyNetwork = if (version.isMainnet) "mainnet" else "test network"
+                throw WalletInitializationException(
+                    "The extended key has the $keyNetwork prefix '${key.take(4)}', " +
+                        "but the wallet's network is $network."
+                )
+            }
+        }
+
+        private fun requireMatchingPurpose(version: ExtendedKeyVersion, key: String, purpose: Purpose) {
+            if (version.purpose != null && version.purpose != purpose) {
+                throw WalletInitializationException(
+                    "The extended key has the ${version.purpose} prefix '${key.take(4)}', " +
+                        "but the wallet's purpose is $purpose."
+                )
+            }
         }
 
         private fun requireAccountDepth(

@@ -8,6 +8,57 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: some saved wallets no longer open.** `BitcoinKit.builder(config).build()`
+  now throws `WalletInitializationException` for a `WalletConfig.FromExtendedPrivateKey`
+  or `WalletConfig.WatchOnly` whose key prefix contradicts `network` (e.g. a `tpub`
+  with `MAINNET`, or an `xpub` with `TESTNET`) or `purpose` (e.g. a `zpub` with
+  `BIP44`). The prefix used to be ignored, so the wallet derived addresses for a
+  network or script type that the key was not exported for. `xpub`, `xprv`, `tpub` and
+  `tprv` stay valid for every purpose.
+
+  The same check runs in every call that takes such a config or key, not only in
+  `build()`:
+  - `WalletDescriptorExport.outputDescriptor(config)`
+  - `HDWalletManager.fromConfig`, `fromExtendedPrivateKey` and `fromExtendedPublicKey`
+  - `HDWalletManager.fromDescriptor` and `fromOutputDescriptor`, for a `Descriptor` or
+    `MultisigDescriptor` built by hand whose `network` contradicts a key's prefix, e.g.
+    `Descriptor.Wpkh(null, xpub, Network.REGTEST)`. The purpose is not compared here.
+    A parsed descriptor string takes its network from the prefix, so it always agrees.
+
+  **For new deposits, create the wallet again** with the `purpose` and `network` that
+  the key was exported for (e.g. `BIP49` for a `ypub`) and with new storage. The old
+  wallet's addresses are ones that the key's own wallet, such as a hardware wallet,
+  does not show or scan.
+
+  Coins received at the old addresses are not lost. To reach them and move them, open
+  the old wallet once more: keep `network`, `purpose` and `account` as they were saved
+  and re-encode the key with the neutral prefix of that network. Do not use this as a
+  migration of the saved key: a neutral prefix fits every purpose, so the library can
+  no longer detect the mismatch, and the wallet keeps giving out the old addresses.
+
+  ```kotlin
+  val testnet = network != Network.MAINNET
+  // WatchOnly: gives an xpub or a tpub
+  DeterministicWallet.ExtendedPublicKey.decode(savedKey).second.encode(testnet)
+  // FromExtendedPrivateKey: gives an xprv or a tprv
+  DeterministicWallet.ExtendedPrivateKey.decode(savedKey).second.encode(testnet)
+  ```
+
+- **Breaking: an invalid extended key throws another exception type.** The calls above
+  now throw `WalletInitializationException` for a key that cannot be decoded (bad
+  checksum, unsupported prefix such as `Zpub`, private key in place of a public one).
+  They used to let bitcoin-kmp's `IllegalArgumentException` through, and
+  `WalletInitializationException` is not a subclass of it. An app that catches
+  `IllegalArgumentException` to report a mistyped key must now catch
+  `WalletInitializationException`. The new message does not quote the key.
+  An invalid key in a descriptor string throws `DescriptorException` (see Security).
+- **Breaking: `HDWalletManager.fromOutputDescriptor` decodes every cosigner key of a
+  `MultisigDescriptor` built by hand.** For an invalid key after the first one it now
+  throws `WalletInitializationException`. Such a key used to fail later, when the first
+  address was derived.
+
 ### Security
 
 - `toString()` of every `WalletConfig` now prints `***` for the mnemonic, passphrase,
