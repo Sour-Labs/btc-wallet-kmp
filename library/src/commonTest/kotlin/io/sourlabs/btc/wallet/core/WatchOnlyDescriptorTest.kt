@@ -1,8 +1,12 @@
 package io.sourlabs.btc.wallet.core
 
+import io.sourlabs.btc.wallet.api.BitcoinKit
 import io.sourlabs.btc.wallet.api.DescriptorException
+import io.sourlabs.btc.wallet.api.WalletInitializationException
+import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
  * Anchors PR-11 (audit finding M5): a malformed descriptor must surface
@@ -46,11 +50,24 @@ class WatchOnlyDescriptorTest {
         }
     }
 
+    @Test
+    fun masterKeyDescriptorFailsOnlyWhenTheWalletIsBuilt() {
+        // The README tells import screens where each exception comes from. The key is the
+        // master public key of BIP-32 test vector 1.
+        val masterXpub = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"
+        val body = "wpkh($masterXpub/<0;1>/*)"
+        val config = WalletConfig.WatchOnlyDescriptor("$body#${DescriptorChecksum.compute(body)}")
+
+        val ex = assertFailsWith<WalletInitializationException> { BitcoinKit.builder(config).build() }
+
+        assertTrue(ex.message!!.contains("Got depth 0"), "was ${ex.message}")
+    }
+
     private fun buildValidWpkhDescriptor(): String {
         // Account-level zpub from the BIP-84 canonical test vector wallet.
         val zpub = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
         val body = "wpkh($zpub/0/*)"
-        val checksum = io.sourlabs.btc.wallet.descriptors.DescriptorChecksum.compute(body)
+        val checksum = DescriptorChecksum.compute(body)
         return "$body#$checksum"
     }
 }

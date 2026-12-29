@@ -192,7 +192,14 @@ val config = WalletConfig.WatchOnlyDescriptor(
 
 The key must be at account depth, or for multisig the first key. The `[fingerprint/path]`
 key origin is optional, but [signing with a hardware wallet](#signing-with-a-hardware-wallet-psbt)
-needs it. An invalid or unsupported descriptor throws `DescriptorException`.
+needs it.
+
+An import screen must handle two exceptions, and neither is a subclass of the other:
+
+- `WalletConfig.WatchOnlyDescriptor(...)` throws `DescriptorException` for an invalid or
+  unsupported descriptor.
+- `BitcoinKit.builder(config).build()` throws `WalletInitializationException` when that key
+  is not at account depth, for example a master key.
 
 To export a wallet as a descriptor, for example to watch it from another app:
 
