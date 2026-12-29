@@ -100,6 +100,10 @@ class SyncManager internal constructor(
     // Storage has the same count, unless a custom PublicKeyStorage lost it.
     private var addressErrors: List<Exception> = emptyList()
 
+    // True when storage failed while restoreState() counted the unread addresses, so the
+    // warnings of the current Synced can miss some. The next clean poll counts them again.
+    private var warningsOutdated = false
+
     // Held by the start sync with all its fallbacks, by each poll and by each refresh(),
     // for all that they do to the state and the client. So none of them sees or changes
     // the half-done work of another.
@@ -185,7 +189,15 @@ class SyncManager internal constructor(
                         syncMutex.withLock {
                             api?.close()
                             api = buildApi()
-                            setSynced()
+                            try {
+                                setSynced()
+                            } catch (e: Exception) {
+                                currentCoroutineContext().ensureActive()
+                                // Storage failed. Say so, but poll: a clean poll sets Synced.
+                                log.w(e) { "IncrementalOnly: could not read storage, polling anyway" }
+                                _syncState.value = SyncState.Error(e.message ?: "Sync failed", e)
+                                _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
+                            }
                         }
 
                         pollLoop()
@@ -508,6 +520,7 @@ class SyncManager internal constructor(
     /** Set and emit [SyncState.Synced], and return it. */
     private suspend fun setSynced(): SyncState.Synced {
         val synced = SyncState.Synced(Clock.System.now().toEpochMilliseconds(), currentWarnings())
+        warningsOutdated = false
         _syncState.value = synced
         _events.emit(WalletEvent.SyncStateChanged(synced))
         return synced
@@ -516,12 +529,20 @@ class SyncManager internal constructor(
     /**
      * Go back from Syncing to [stateBefore], after a full sync that was cancelled or
      * whose failure is tolerated. The warnings are new: that sync may have saved a
-     * new tip and missed addresses.
+     * new tip and missed addresses. When storage cannot give them now, the old ones
+     * stay until the next poll: a failure here must not end the poll loop.
      */
     private suspend fun restoreState(stateBefore: SyncState) {
         if (_syncState.value !is SyncState.Syncing) return
         val restored = if (stateBefore is SyncState.Synced) {
-            stateBefore.copy(warnings = currentWarnings())
+            try {
+                stateBefore.copy(warnings = currentWarnings())
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                log.w(e) { "Could not read the sync warnings; keeping the old ones until the next poll" }
+                warningsOutdated = true
+                stateBefore
+            }
         } else {
             stateBefore
         }
@@ -706,9 +727,15 @@ class SyncManager internal constructor(
                 checkUnconfirmedTransactions()
 
                 // Restore synced state if we recovered from a transient error
-                if (_syncState.value is SyncState.Error) {
+                val state = _syncState.value
+                if (state is SyncState.Error) {
                     log.i { "Incremental sync: recovered from prior error, state → Synced" }
                     setSynced()
+                } else if (warningsOutdated && state is SyncState.Synced) {
+                    val updated = state.copy(warnings = currentWarnings())
+                    warningsOutdated = false
+                    _syncState.value = updated
+                    _events.emit(WalletEvent.SyncStateChanged(updated))
                 }
             }
             // Clean poll — clear any transient-failure streak so the next blip

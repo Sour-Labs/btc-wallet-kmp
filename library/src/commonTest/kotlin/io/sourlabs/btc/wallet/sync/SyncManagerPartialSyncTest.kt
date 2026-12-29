@@ -18,6 +18,7 @@ import io.sourlabs.btc.wallet.keys.PublicKeyManager
 import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
 import io.sourlabs.btc.wallet.models.WalletEvent
+import io.sourlabs.btc.wallet.models.WalletPublicKey
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import io.sourlabs.btc.wallet.storage.PublicKeyStorage
 import io.sourlabs.btc.wallet.storage.WalletStorage
@@ -27,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -125,6 +127,52 @@ class SyncManagerPartialSyncTest {
                     reached.complete(Unit)
                     release.await()
                 }
+            }
+        }
+    }
+
+    /**
+     * Holds each poll from now on at its first request, so that a test can check the
+     * state between two polls. A collector of the state can miss one that lasts shortly.
+     */
+    private inner class HeldPolls {
+        private val reached = Channel<Unit>(Channel.UNLIMITED)
+        private val release = Channel<Unit>(Channel.UNLIMITED)
+        private var holding = false
+
+        init {
+            onRequest = { path ->
+                if (path == "/blocks/tip/height") {
+                    reached.send(Unit)
+                    release.receive()
+                }
+            }
+        }
+
+        /** Runs one poll. The start of the next one shows that it ended. */
+        suspend fun runOne() {
+            if (!holding) reached.receive()
+            holding = true
+            release.send(Unit)
+            reached.receive()
+        }
+    }
+
+    /** A persistent storage whose key reads fail for a while, as on a locked database. */
+    private class BreakableStorage(
+        private val inner: WalletStorage = InMemoryWalletStorage(),
+    ) : WalletStorage by inner {
+        var broken = false
+
+        override val publicKeyStorage = object : PublicKeyStorage by inner.publicKeyStorage {
+            override suspend fun getAllKeys(): List<WalletPublicKey> {
+                check(!broken) { "database is locked" }
+                return inner.publicKeyStorage.getAllKeys()
+            }
+
+            override suspend fun getKeys(isExternal: Boolean): List<WalletPublicKey> {
+                check(!broken) { "database is locked" }
+                return inner.publicKeyStorage.getKeys(isExternal)
             }
         }
     }
@@ -268,25 +316,93 @@ class SyncManagerPartialSyncTest {
         failingAddress = null
         manager.start(backgroundScope, SyncMode.Continuous)
         val before = manager.awaitSynced()
+        val polls = HeldPolls()
 
         // The explorer refuses the block, so nothing changed: the same state is back.
         blocksFail = true
         height++
-        manager.syncState.first { it is SyncState.Syncing }
-        assertEquals<SyncState>(before, manager.syncState.first { it !is SyncState.Syncing })
+        polls.runOne()
+        assertEquals<SyncState>(before, manager.syncState.value)
         // The second failure in a row shows.
-        manager.syncState.first { it is SyncState.Error }
+        polls.runOne()
+        assertIs<SyncState.Error>(manager.syncState.value)
         blocksFail = false
-        manager.syncState.first { it is SyncState.Synced }
+        polls.runOne()
 
         // It refuses each address of a new block: the old sync time, but not a clean state.
-        val beforeAddresses = manager.awaitSynced()
+        val beforeAddresses = assertIs<SyncState.Synced>(manager.syncState.value)
         allAddressesFail = true
         height++
-        manager.syncState.first { it is SyncState.Syncing }
-        val after = assertIs<SyncState.Synced>(manager.syncState.first { it !is SyncState.Syncing })
+        polls.runOne()
+        val after = assertIs<SyncState.Synced>(manager.syncState.value)
         assertEquals(beforeAddresses.lastSyncTime, after.lastSyncTime)
         assertEquals(4, after.failedAddresses)
+        manager.stop()
+    }
+
+    @Test
+    fun aStorageFailureInAToleratedPollDoesNotEndThePolling() = runTest {
+        val storage = BreakableStorage()
+        val manager = manager(storage = storage)
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        val before = manager.awaitSynced()
+        val polls = HeldPolls()
+
+        storage.broken = true
+        height++
+        polls.runOne()
+        assertEquals<SyncState>(before, manager.syncState.value)
+
+        storage.broken = false
+        polls.runOne()
+        assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals(101, storage.blockInfoStorage.getLastBlockInfo()?.height)
+        manager.stop()
+    }
+
+    @Test
+    fun aRefreshCancelledDuringAStorageFailureGetsItsWarningAtTheNextPoll() = runTest {
+        val storage = BreakableStorage()
+        val manager = manager(storage = storage)
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.Continuous)
+        val before = manager.awaitSynced()
+
+        val third = HeldAddress(3)
+        height++
+        val refresh = launch { manager.refresh() }
+        third.reached.await()
+        storage.broken = true
+        refresh.cancelAndJoin()
+        assertEquals<SyncState>(before, manager.syncState.value)
+
+        // The next poll has no new block, but it can count the unread addresses again.
+        storage.broken = false
+        val polls = HeldPolls()
+        polls.runOne()
+        val after = assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals(before.lastSyncTime, after.lastSyncTime)
+        assertEquals(2, after.failedAddresses)
+        manager.stop()
+    }
+
+    @Test
+    fun anIncrementalOnlyStartRecoversFromAStorageFailure() = runTest {
+        val storage = BreakableStorage()
+        val manager = manager(storage = storage)
+        failingAddress = null
+        manager.start(backgroundScope, SyncMode.OneShot)
+        manager.awaitSynced()
+        manager.stop()
+
+        val polls = HeldPolls()
+        storage.broken = true
+        manager.start(backgroundScope, SyncMode.IncrementalOnly)
+        manager.syncState.first { it is SyncState.Error }
+        storage.broken = false
+        polls.runOne()
+        assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
         manager.stop()
     }
 
