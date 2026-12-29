@@ -50,6 +50,12 @@ Out of scope:
 - Theoretical issues without a demonstrable impact on confidentiality, integrity,
   or availability of wallet funds.
 
+## Trust Model
+
+The library fully trusts the configured explorer server for balances and history (no SPV
+verification), and discloses every wallet address to it. This is by design. See
+[Trust and Privacy](README.md#trust-and-privacy) in the README for how to reduce it.
+
 ## Supported Versions
 
 This library is pre-1.0 and under active development. Security fixes are only

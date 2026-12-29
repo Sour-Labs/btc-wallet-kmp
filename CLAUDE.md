@@ -133,3 +133,4 @@ When verifying features as part of a pipeline:
 
 ## Lessons
 - To test a full sync with no network, give `SyncManager`'s internal constructor a `newHttpClient` that returns a `MockEngine` client. `SyncManagerGapConvergenceTest` has an explorer with used addresses.
+- No check compiles the Kotlin examples in `README.md`. When you change one, paste it into a temporary `jvmTest` and run it.
