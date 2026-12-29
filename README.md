@@ -11,7 +11,8 @@ Built on top of [ACINQ's bitcoin-kmp](https://github.com/ACINQ/bitcoin-kmp) libr
 
 - **HD Wallet Support** - BIP32/44/49/84/86 hierarchical deterministic key derivation
 - **Multiple Address Types** - Legacy (P2PKH), Nested SegWit (P2SH-P2WPKH), Native SegWit (P2WPKH), and Taproot (P2TR)
-- **Watch-Only Wallets** - Create wallets from extended public keys (xpub/ypub/zpub)
+- **Watch-Only Wallets** - Create wallets from extended public keys (xpub/ypub/zpub) or output descriptors, including multisig
+- **Hardware Wallet Signing** - Build a PSBT, sign it on the device, then verify and broadcast the result
 - **UTXO Selection** - Multiple selection strategies (automatic, oldest-first, largest-first, privacy-optimized)
 - **Transaction Creation** - Build, sign, and broadcast transactions with RBF support
 - **Blockchain Sync** - Real-time synchronization via Blockstream, Mempool.space, or custom APIs with automatic fallback
@@ -36,15 +37,15 @@ Add the dependency to your `build.gradle.kts`:
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("io.sourlabs.btc:library:0.5.0")
+            implementation("io.sourlabs.btc:library:0.7.1")
         }
     }
 }
 
 // For single-platform projects (JVM/Android)
 dependencies {
-    implementation("io.sourlabs.btc:library-jvm:0.5.0")  // JVM
-    implementation("io.sourlabs.btc:library-android:0.5.0")  // Android
+    implementation("io.sourlabs.btc:library-jvm:0.7.1")  // JVM
+    implementation("io.sourlabs.btc:library-android:0.7.1")  // Android
 }
 ```
 
@@ -169,6 +170,38 @@ val config = WalletConfig.WatchOnly(
 )
 ```
 
+### From an Output Descriptor
+
+A BIP-380 output descriptor also creates a watch-only wallet. It must end with its
+`#checksum`. The purpose and the network come from the descriptor itself: an `xpub` gives
+`MAINNET`, and a `tpub` always gives `TESTNET`.
+
+```kotlin
+val config = WalletConfig.WatchOnlyDescriptor(
+    descriptor = "wpkh([73c5da0a/84h/0h/0h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)#qf45pmyh"
+)
+```
+
+| Descriptor | Wallet |
+|------------|--------|
+| `pkh(KEY)` | `BIP44` |
+| `sh(wpkh(KEY))` | `BIP49` |
+| `wpkh(KEY)` | `BIP84` |
+| `tr(KEY)` | `BIP86`, key path only |
+| `wsh(sortedmulti(M, KEY1, ..., KEYN))` | P2WSH multisig, receive and sync only |
+
+The key must be at account depth, or for multisig the first key. The `[fingerprint/path]`
+key origin is optional, but [signing with a hardware wallet](#signing-with-a-hardware-wallet-psbt)
+needs it. An invalid or unsupported descriptor throws `DescriptorException`.
+
+To export a wallet as a descriptor, for example to watch it from another app:
+
+```kotlin
+val descriptor = WalletDescriptorExport.outputDescriptor(config)
+```
+
+A descriptor holds no private key, but anyone who has it can see every address of the account.
+
 ## Address Types (Purpose)
 
 | Purpose | Script Type | Address Format | Description |
@@ -258,10 +291,10 @@ val createdTx = wallet.createTransaction(
 println("TxId: ${createdTx.txId}")
 println("Size: ${createdTx.vSize} vBytes")
 println("Fee: ${createdTx.fee} sats (${createdTx.feeRate} sat/vB)")
-println("Raw: ${createdTx.rawTx.toHex()}")
+println("Raw: ${createdTx.rawTx.toHexString()}")
 
 // Broadcast later
-val result = wallet.broadcastTransaction(createdTx.rawTx.toHex())
+val result = wallet.broadcastTransaction(createdTx.rawTx.toHexString())
 ```
 
 ### Sweep All Funds
@@ -271,8 +304,46 @@ val sweepTx = wallet.createSweepTransaction(
     toAddress = "bc1q...",
     feeRate = 10
 )
-wallet.broadcastTransaction(sweepTx.rawTx.toHex())
+wallet.broadcastTransaction(sweepTx.rawTx.toHexString())
 ```
+
+### Signing with a Hardware Wallet (PSBT)
+
+A single-key wallet created from a [descriptor](#from-an-output-descriptor) with a
+`[fingerprint/path]` key origin can spend through a hardware wallet. `signOnDevice` stands
+for your own transport to the device, such as a QR code, a file or NFC:
+
+```kotlin
+// 1. Build the unsigned PSBT. This changes no wallet state.
+val draft = wallet.buildPsbt(
+    toAddress = "bc1q...",
+    amount = 100_000,
+    feeRate = 25
+)
+println("Sends ${draft.amount} sats, fee ${draft.fee} sats")
+
+// 2. Sign it on the device
+val signedPsbt = signOnDevice(draft.base64)
+
+// 3. Check the result against the draft, then broadcast it
+try {
+    val signed = wallet.finalizeSigned(draft, signedPsbt)
+    wallet.broadcastSigned(signed)
+        .onSuccess { txId -> println("Transaction sent: $txId") }
+        .onFailure { error -> println("Not sent: ${error.message}") }
+} catch (e: PsbtException) {
+    println("Refused: ${e.message}")
+}
+```
+
+- Keep `draft` until the device answers: it cannot be rebuilt from the base64 text.
+- `finalizeSigned` takes a PSBT, finalized or not, or a raw transaction, as text or as a
+  `ByteArray`. It throws a `PsbtException` unless the result is exactly the drafted
+  transaction with valid signatures over all of it.
+- `buildPsbt` throws a `PsbtException` too, for example for a multisig wallet or a wallet
+  with no key origin.
+- `broadcastSigned` needs a running sync, and so does `buildPsbt` when it must fetch a parent
+  transaction. A wallet that is stopped, or was started with `SyncMode.OneShot`, has none.
 
 ### UTXO Selection Strategies
 
@@ -475,6 +546,25 @@ The library minimizes calls to the Blockchain Explorer in a few ways:
 
 With the default gap limit of 20, a full sync of a fresh wallet costs 41 calls: one block-tip call plus one probe per address. A used wallet has more addresses to probe, because the pool holds 20 unused addresses after the last used one on each chain. The full per-address fetch only fires when an address has actually changed.
 
+## Trust and Privacy
+
+The library is a light client of the Esplora or Mempool.space server in your `SyncConfig`.
+By default that is a public server of a third party: Blockstream, or Mempool.space for Testnet4.
+
+- **The server is trusted.** Balances, history and confirmations are what it reports. The
+  library does not check them against block headers or merkle proofs (no SPV), so a dishonest
+  or faulty server can hide a payment or report one that does not exist.
+- **The server sees your addresses.** A sync sends it every address of the wallet, change and
+  unused ones included, so it can link them to each other and to your IP address. Each
+  fallback provider that is used sees them too, and `BitcoinKit.scanWallet` sends the
+  addresses of all four purposes.
+- **The server never gets your keys.** Keys are derived and transactions are signed locally. Of
+  your wallet, it receives only addresses, transaction IDs and signed transactions.
+
+To depend on no third party, run your own Esplora server on your own node, and set it with
+`SyncConfig.CustomApi`. Add no public fallback provider, and pass the same config to
+`BitcoinKit.scanWallet` as `syncConfig`.
+
 ## Wallet Scanning
 
 Scan for existing wallet activity before creating a wallet:
@@ -578,6 +668,9 @@ The main facade class. Key properties and methods:
 | `getBalance()` | Get current balance |
 | `send()` | Create, sign, and broadcast transaction |
 | `createTransaction()` | Create signed transaction without broadcast |
+| `buildPsbt()` | Build an unsigned PSBT for a hardware wallet |
+| `finalizeSigned()` | Check what the hardware wallet signed against the draft |
+| `broadcastSigned()` | Broadcast a transaction from `finalizeSigned()` |
 | `transactions()` | Get transaction history |
 | `getRecommendedFees()` | Get fee estimates |
 
