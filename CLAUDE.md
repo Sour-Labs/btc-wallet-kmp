@@ -130,3 +130,6 @@ When verifying features as part of a pipeline:
 3. For platform-specific: `./gradlew jvmTest` (fastest), `./gradlew iosSimulatorArm64Test`
 4. Verify it publishes cleanly: `./gradlew publishToMavenLocal`
 5. If changes affect Bad Wallet Client, test integration by updating the dependency there and building
+
+## Lessons
+- To test a full sync with no network, give `SyncManager`'s internal constructor a `newHttpClient` that returns a `MockEngine` client. `SyncManagerGapConvergenceTest` has an explorer with used addresses.

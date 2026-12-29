@@ -74,6 +74,15 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
+- One full sync now finds every address of a restored wallet that is within the gap
+  limit. It also scans the keys that it derives when a used address extends the gap,
+  and repeats until no new keys appear (at most 50 passes; the next full sync scans
+  what is left). These keys used to wait for the next full sync, so the balance could
+  read too low and the receive address could be one that was used before.
+- The gap limit is now counted from the last used address, as in BIP-44 and as
+  `BitcoinKit.scanWallet` does. Unused addresses before it used to count too, so a
+  wallet that had skipped addresses could miss coins for good. An existing wallet
+  derives the missing keys when it starts, and its next full sync scans them.
 - `BitcoinKit.scanWallet` now validates the mnemonic and throws
   `IllegalArgumentException` when it is not a valid English BIP-39 mnemonic. A
   mistyped seed phrase used to scan as an empty wallet.

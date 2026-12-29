@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
+import io.ktor.client.HttpClient
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -19,6 +20,10 @@ private const val CHAIN_TXS_PAGE_SIZE = 25
 // Hard cap on pagination loops, protecting against pathological cases (e.g. a
 // stored cursor whose tx was orphaned by a deep reorg). 200 pages = 5,000 txs.
 private const val MAX_CHAIN_PAGES = 200
+// Hard cap on the passes of one full sync over newly derived keys, protecting
+// against an explorer that reports every address as used. Keys left over are
+// scanned by the next full sync.
+internal const val MAX_GAP_PASSES = 50
 
 // Consecutive failed incremental polls tolerated before the poll loop surfaces
 // SyncState.Error. At the default 30s polling interval this lets a healthy
@@ -35,14 +40,29 @@ private val log = Logger.withTag("SyncManager")
 /**
  * Manages wallet synchronization with the blockchain.
  */
-class SyncManager(
+class SyncManager internal constructor(
     private val publicKeyManager: PublicKeyManager,
     private val addressConverter: AddressConverter,
     private val transactionStorage: TransactionStorage,
     private val utxoStorage: UnspentOutputStorage,
     private val blockInfoStorage: BlockInfoStorage,
-    private val syncConfigs: List<SyncConfig>
+    private val syncConfigs: List<SyncConfig>,
+    // For tests. Null makes BlockchainExplorerApi build its own client. A factory,
+    // because each explorer closes its client.
+    private val newHttpClient: () -> HttpClient?
 ) {
+    constructor(
+        publicKeyManager: PublicKeyManager,
+        addressConverter: AddressConverter,
+        transactionStorage: TransactionStorage,
+        utxoStorage: UnspentOutputStorage,
+        blockInfoStorage: BlockInfoStorage,
+        syncConfigs: List<SyncConfig>
+    ) : this(
+        publicKeyManager, addressConverter, transactionStorage, utxoStorage, blockInfoStorage, syncConfigs,
+        newHttpClient = { null }
+    )
+
     init {
         require(syncConfigs.isNotEmpty()) { "At least one SyncConfig must be provided" }
     }
@@ -78,8 +98,8 @@ class SyncManager(
         }
 
     private fun buildApi(): BlockchainExplorerApi = when (val config = activeSyncConfig) {
-        is SyncConfig.BlockStream -> BlockchainExplorerApi(config)
-        else -> BlockchainExplorerApi(baseUrl)
+        is SyncConfig.BlockStream -> BlockchainExplorerApi(config, newHttpClient())
+        else -> BlockchainExplorerApi(baseUrl, newHttpClient())
     }
 
     private val pollingInterval: Long
@@ -351,35 +371,49 @@ class SyncManager(
         blockInfoStorage.saveBlockInfo(blockInfo)
         _events.emit(WalletEvent.NewBlock(tip.height, tip.id, tip.timestamp))
 
-        // Get all addresses to sync
-        val externalKeys = publicKeyManager.getExternalPublicKeys()
-        val internalKeys = publicKeyManager.getInternalPublicKeys()
-        val allKeys = externalKeys + internalKeys
-
-        val totalAddresses = allKeys.size
-        log.i { "Full sync: syncing $totalAddresses addresses (${externalKeys.size} external + ${internalKeys.size} internal)" }
+        // Sync each address. A used address extends the gap, which derives new keys,
+        // so repeat with only the new keys until a pass derives none.
+        val seenPaths = mutableSetOf<String>()
         var processed = 0
         var errors = 0
+        var passes = 0
+        while (true) {
+            val externalKeys = publicKeyManager.getExternalPublicKeys().filter { it.path !in seenPaths }
+            val internalKeys = publicKeyManager.getInternalPublicKeys().filter { it.path !in seenPaths }
+            val newKeys = externalKeys + internalKeys
+            if (newKeys.isEmpty()) break
+            if (passes == MAX_GAP_PASSES) {
+                log.w { "Full sync: stopped after $passes passes; ${newKeys.size} new addresses wait for the next full sync" }
+                break
+            }
+            passes++
+            newKeys.mapTo(seenPaths) { it.path }
 
-        // Sync each address
-        for (key in allKeys) {
-            val address = addressConverter.toAddress(key)
-
-            _syncState.value = SyncState.Syncing(
-                progress = processed.toDouble() / totalAddresses,
-                description = "Syncing address ${processed + 1}/$totalAddresses"
-            )
-
-            try {
-                syncAddress(currentApi, key, address, blockHeight)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errors++
-                log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
+            val totalAddresses = seenPaths.size
+            log.i {
+                "Full sync: pass $passes, syncing ${newKeys.size} addresses " +
+                    "(${externalKeys.size} external + ${internalKeys.size} internal)"
             }
 
-            processed++
+            for (key in newKeys) {
+                val address = addressConverter.toAddress(key)
+
+                _syncState.value = SyncState.Syncing(
+                    progress = processed.toDouble() / totalAddresses,
+                    description = "Syncing address ${processed + 1}/$totalAddresses"
+                )
+
+                try {
+                    syncAddress(currentApi, key, address, blockHeight)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors++
+                    log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
+                }
+
+                processed++
+            }
         }
 
         val syncTime = Clock.System.now().toEpochMilliseconds()

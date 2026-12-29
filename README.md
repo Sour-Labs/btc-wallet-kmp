@@ -470,7 +470,7 @@ The library minimizes calls to the Blockchain Explorer in a few ways:
 - **Delta tx fetching.** When new confirmed transactions are detected, the library paginates `GET /address/{addr}/txs/chain` and stops as soon as it sees the last-known txid — so subsequent syncs of an active address only fetch the new transactions, not the full history.
 - **Cached block height.** `getCurrentBlockHeight()` returns the tip cached by the sync loop in local storage, falling back to the network only before the first sync completes.
 
-With the default gap limit of 20, a steady-state full sync of any wallet (fresh or active) costs ~41 calls (one block-tip call plus one probe per address). The full per-address fetch only fires when an address has actually changed.
+With the default gap limit of 20, a full sync of a fresh wallet costs 41 calls: one block-tip call plus one probe per address. A used wallet has more addresses to probe, because the pool holds 20 unused addresses after the last used one on each chain. The full per-address fetch only fires when an address has actually changed.
 
 ## Wallet Scanning
 
