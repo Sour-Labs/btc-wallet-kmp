@@ -119,13 +119,16 @@ class UnspentOutputSelector(
     ): SelectionResult? {
         if (utxos.isEmpty()) return null
 
+        // The id decides between equal coins, not the order of the storage, which a rejected
+        // send changes when it puts its coins back. So a retry selects the same coins.
+        val byId = utxos.sortedBy { it.id }
         val sortedUtxos = when (strategy) {
-            SelectionStrategy.AUTOMATIC -> utxos.sortedByDescending { it.value }
+            SelectionStrategy.AUTOMATIC -> byId.sortedByDescending { it.value }
             // Lower blockHeight = older. Unconfirmed UTXOs (no blockHeight) sort last.
-            SelectionStrategy.OLDEST_FIRST -> utxos.sortedBy { it.blockHeight ?: Int.MAX_VALUE }
-            SelectionStrategy.LARGEST_FIRST -> utxos.sortedByDescending { it.value }
-            SelectionStrategy.SMALLEST_FIRST -> utxos.sortedBy { it.value }
-            SelectionStrategy.PRIVACY_OPTIMIZED -> selectForPrivacy(utxos, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)
+            SelectionStrategy.OLDEST_FIRST -> byId.sortedBy { it.blockHeight ?: Int.MAX_VALUE }
+            SelectionStrategy.LARGEST_FIRST -> byId.sortedByDescending { it.value }
+            SelectionStrategy.SMALLEST_FIRST -> byId.sortedBy { it.value }
+            SelectionStrategy.PRIVACY_OPTIMIZED -> selectForPrivacy(byId, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)
         }
 
         return selectFromSorted(sortedUtxos, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)

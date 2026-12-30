@@ -59,11 +59,18 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   throws `WalletInitializationException`. Such a key used to fail later, when the first
   address was derived.
 
-- `BitcoinKit.send` now records the spend after the broadcast, not before it (see Fixed).
-  `createTransaction` and `createSweepTransaction` still record it at once, for a caller
-  that broadcasts with `broadcastTransaction`. A rejection there does not undo the
-  record: the next full sync brings the coins back, and the pending entry stays until
-  `clearData()`. These two calls and `clearData()` now wait for a `send` that is running.
+- `BitcoinKit.send` and `broadcastSigned` now undo the record of the spend when the network
+  did not take the transaction, and keep it when that is not clear (see Fixed).
+  `createTransaction` and `createSweepTransaction` still record the spend at once, for a
+  caller that broadcasts with `broadcastTransaction`. A rejection there does not undo the
+  record: the coins stay reserved until new activity on their addresses or `clearData()`,
+  and the pending entry stays until `clearData()`.
+- These four calls and `clearData()` now wait for each other, so `clearData()` can take as
+  long as a broadcast that is running.
+- `send` and `broadcastSigned` now succeed when the explorer answers that the network has
+  the transaction already.
+- Coin selection now decides between equal coins by their id, not by the order in which the
+  storage returns them, so a retry selects the same coins.
 
 ### Security
 
@@ -80,17 +87,21 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
-- A `BitcoinKit.send` that the explorer rejects (a 4xx), or that runs with no active
-  sync, no longer removes the coins from the balance or leaves a pending transaction. A
-  retry can use the same coins. When the outcome is not clear (a timeout, a dropped
-  connection, a 5xx, a cancellation), or the network has the transaction already, the
-  spend is still recorded, so that the same coins are not spent again.
-- A full sync now brings back the coins of a recorded transaction that never reached the
-  network. It used to skip their addresses, because nothing had changed on the explorer,
-  so the balance stayed too low. `PublicKeyStorage.updateSyncState` now gets a
-  `mempoolTxCount` of -1 for the addresses that a recorded transaction spends from,
-  which a custom storage must keep. Coins that an earlier version hid need a
-  `clearData()` and `start()`.
+- A `BitcoinKit.send` that the network did not take no longer removes the coins from the
+  balance or leaves a pending transaction. A retry can use the same coins. This covers a
+  rejection by the explorer's node, a redirect, a 401 or 403, a device that is offline or
+  can't connect, and a kit with no active sync. On Linux, a refused connection still counts
+  as not clear.
+- When the outcome is not clear (a timeout, a dropped connection, a 5xx, another 4xx, a
+  cancellation during the broadcast), `send` still records the spend, so that the same
+  coins are not spent again. `broadcastSigned` now does so too: it used to record nothing.
+- A full sync now brings back the coins of such a send if it never reached the network. It
+  used to skip their addresses, because nothing had changed on the explorer, so the balance
+  stayed too low. `PublicKeyStorage.updateSyncState` now gets a `mempoolTxCount` of -1 for
+  the addresses that it spends from, which a custom storage must keep. Coins that an earlier
+  version hid need a `clearData()` and `start()`.
+- A full sync that runs during a spend no longer stores what it read about the spent
+  address before the spend. It reads that address again.
 - One full sync now finds every address of a restored wallet that is within the gap
   limit. It also scans the keys that it derives when a used address extends the gap,
   and repeats until no new keys appear (at most 50 passes; the next full sync scans

@@ -1,6 +1,5 @@
 package io.sourlabs.btc.wallet.transactions
 
-import co.touchlab.kermit.Logger
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.OP_PUSHDATA
 import fr.acinq.bitcoin.Script
@@ -16,11 +15,7 @@ import io.sourlabs.btc.wallet.core.WalletConfig
 import io.sourlabs.btc.wallet.models.ScriptType
 import io.sourlabs.btc.wallet.models.UnspentOutput
 import io.sourlabs.btc.wallet.models.WalletPublicKey
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
-
-private val log = Logger.withTag("PsbtFinalizer")
 
 /**
  * A transaction signed outside the wallet and checked against the [PsbtDraft]
@@ -74,25 +69,10 @@ internal class PsbtFinalizer(
     fun finalize(draft: PsbtDraft, signed: String): SignedTransaction =
         finalizeBinary(draft, decodeText(signed) ?: throw PsbtException.UnrecognizedSignedData())
 
-    /**
-     * Broadcast [signed] and, once the explorer accepts it, record the spend as
-     * a signed send does, so balance and history update at once.
-     */
+    /** Broadcast [signed], and record the spend as a signed send does. */
     suspend fun broadcast(signed: SignedTransaction): Result<String> {
         if (signed.draft.walletConfig != walletConfig) throw PsbtException.OtherWallet()
-        val result = broadcastRawTransaction(ByteVector(Transaction.write(signed.transaction)).toHex())
-        if (result.isSuccess) {
-            // The explorer has it now: a failed or cancelled record must not turn
-            // that into a failure the caller would report as "not sent" or retry.
-            withContext(NonCancellable) {
-                try {
-                    transactionCreator.recordExternallySigned(signed)
-                } catch (e: Exception) {
-                    log.e(e) { "Broadcast ${signed.txId} but could not record it; the next sync will" }
-                }
-            }
-        }
-        return result
+        return transactionCreator.broadcastSigned(signed, broadcastRawTransaction)
     }
 
     private fun finalizeBinary(draft: PsbtDraft, bytes: ByteArray): SignedTransaction {

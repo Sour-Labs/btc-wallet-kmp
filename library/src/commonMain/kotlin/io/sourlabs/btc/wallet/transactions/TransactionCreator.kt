@@ -19,19 +19,18 @@ import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import io.sourlabs.btc.wallet.sync.provesNotBroadcast
+import io.sourlabs.btc.wallet.sync.saysAlreadyBroadcast
+import io.sourlabs.btc.wallet.sync.saysInputsSpent
 import io.sourlabs.btc.wallet.utxo.SelectionResult
 import io.sourlabs.btc.wallet.utxo.SelectionStrategy
 import io.sourlabs.btc.wallet.utxo.UnspentOutputProvider
 import io.sourlabs.btc.wallet.utxo.UnspentOutputSelector
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 
 private val log = Logger.withTag("TransactionCreator")
-
-// Stored as a key's lastSyncedMempoolTxCount to make the next full sync read the coins
-// of its address again. No real count equals it.
-private const val REREAD_TX_COUNT = -1
 
 /**
  * Information about a transaction to be created.
@@ -248,71 +247,69 @@ class TransactionCreator(
         }
     }
 
-    /**
-     * Record a spend a `create*` path just signed; see [recordSpend].
-     */
-    private suspend fun recordOutgoingTransaction(unsignedTx: UnsignedTransaction, signedTx: Transaction) =
-        recordSpend(unsignedTx.utxos, unsignedTx.publicKeys, unsignedTx.changeKey, unsignedTx.fee, signedTx)
-
-    /**
-     * Record a transaction signed outside the wallet once it is broadcast,
-     * with the UTXOs, keys and change key its draft was built from.
-     */
-    internal suspend fun recordExternallySigned(signed: SignedTransaction) {
-        // Recorded after the broadcast, so a poll may already have recorded it
-        // from the mempool, or even confirmed: that record stands.
-        if (transactionStorage.exists(signed.txId)) return
-        val draft = signed.draft
-        recordSpend(draft.spentUtxos, draft.inputKeys, draft.changeKey, signed.fee, signed.transaction)
+    /** A signed transaction, with the UTXOs, keys and change key it was built from. */
+    private class Spend(
+        val utxos: List<UnspentOutput>,
+        val inputKeys: List<WalletPublicKey>,
+        val changeKey: WalletPublicKey?,
+        val fee: Long,
+        val transaction: Transaction,
+    ) {
+        val txId: String = transaction.txid.toString()
     }
 
+    private fun UnsignedTransaction.spend(signedTx: Transaction) =
+        Spend(utxos, publicKeys, changeKey, fee, signedTx)
+
     /**
-     * Reserve the spent UTXOs locally, mark input/change keys as used, and persist a
-     * `PENDING` [WalletTransaction] so the wallet immediately reflects the transaction.
-     * Called from each `create*` path after a successful sign, and from [send] after
-     * the broadcast, so a subsequent `create*` call in the same process doesn't
-     * re-select the same UTXOs or reuse the same change address.
+     * Record a spend a `create*` path just signed; see [recordSpend]. The caller may
+     * broadcast it much later, so a full sync must not bring its coins back before that.
+     */
+    private suspend fun recordOutgoingTransaction(unsignedTx: UnsignedTransaction, signedTx: Transaction) =
+        recordSpend(unsignedTx.spend(signedTx), reread = false)
+
+    /**
+     * Mark input/change keys as used and [reserve] the spend, so the wallet immediately
+     * reflects the transaction. Called from each `create*` path after a successful sign,
+     * and from [broadcast] once the network has the transaction or may have it, so a
+     * subsequent `create*` call in the same process doesn't re-select the same UTXOs or
+     * reuse the same change address.
      *
-     * [changeKey] must be the exact key the builder allocated for this tx's change
+     * [Spend.changeKey] must be the exact key the builder allocated for this tx's change
      * output (null for a sweep or a no-change build). Don't re-derive it from the
      * unused-key pool here: marking input keys used between build time and now
      * could shift "lowest unused internal key" away from the one the builder picked,
      * and the cost of getting that wrong is silently marking the wrong key used.
      *
-     * If the transaction never reaches the network, the next full sync reconciles by
-     * re-adding the unspent outputs, and the `PENDING` entry stays dangling until
-     * explicitly cleared. The explorer's counts for the input addresses are then the
-     * same as before, so the sync would skip them: [REREAD_TX_COUNT] prevents that.
-     * The dangling entry is the documented trade-off for keeping `createTransaction()`
-     * side-effecting; see PR-02 of the OSS readiness audit for the rationale.
+     * If the transaction never reaches the network, the `PENDING` entry stays dangling
+     * until explicitly cleared. That is the documented trade-off for keeping
+     * `createTransaction()` side-effecting; see PR-02 of the OSS readiness audit for the
+     * rationale.
      */
-    private suspend fun recordSpend(
-        utxos: List<UnspentOutput>,
-        inputKeys: List<WalletPublicKey>,
-        changeKey: WalletPublicKey?,
-        fee: Long,
-        signedTx: Transaction,
-    ) {
-        for (key in inputKeys.distinctBy { it.path }) {
+    private suspend fun recordSpend(spend: Spend, reread: Boolean) {
+        for (key in spend.inputKeys.distinctBy { it.path }) {
             publicKeyManager.markAsUsed(key.path)
         }
-        changeKey?.let { publicKeyManager.markAsUsed(it.path) }
-        unspentOutputStorage.deleteUtxos(utxos.map { it.id })
-        for (path in inputKeys.map { it.path }.distinct()) {
-            try {
-                val key = publicKeyManager.findByPath(path) ?: continue
-                publicKeyManager.recordSyncState(
-                    path, key.lastSyncedChainTxCount, REREAD_TX_COUNT, key.lastSyncedChainTipTxid
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A custom storage may refuse a negative count. The spend must still be recorded.
-                log.w(e) { "Could not mark $path to be read again" }
-            }
-        }
+        spend.changeKey?.let { publicKeyManager.markAsUsed(it.path) }
+        reserve(spend, reread)
+    }
 
-        val inputAmount = utxos.sumOf { it.value }
+    /**
+     * Persist a `PENDING` [WalletTransaction] and remove the spent UTXOs. An entry that a
+     * poll or an earlier try stored for this transaction stands. For [reread], see
+     * [PublicKeyManager.changeCoins].
+     */
+    private suspend fun reserve(spend: Spend, reread: Boolean) {
+        if (!transactionStorage.exists(spend.txId)) {
+            transactionStorage.saveTransaction(pendingTransaction(spend))
+        }
+        publicKeyManager.changeCoins(spend.inputKeys, reread) {
+            unspentOutputStorage.deleteUtxos(spend.utxos.map { it.id })
+        }
+    }
+
+    private suspend fun pendingTransaction(spend: Spend): WalletTransaction {
+        val inputAmount = spend.utxos.sumOf { it.value }
         // Sum every output paying to one of our scriptPubKeys, not just the change
         // output: covers the self-send / consolidation case where the destination
         // address is also one of ours. Without this, a self-send's persisted
@@ -321,23 +318,20 @@ class TransactionCreator(
         // gets a chance to fix it.
         val walletScripts: List<ByteArray> = publicKeyManager.getAllPublicKeys()
             .map { addressConverter.createScriptPubKey(it) }
-        val outputAmount = signedTx.txOut.sumOf { out ->
+        val outputAmount = spend.transaction.txOut.sumOf { out ->
             val outScript = out.publicKeyScript.toByteArray()
             if (walletScripts.any { it.contentEquals(outScript) }) out.amount.toLong() else 0L
         }
-        val netAmount = outputAmount - inputAmount
 
-        transactionStorage.saveTransaction(
-            WalletTransaction(
-                txId = signedTx.txid.toString(),
-                transaction = signedTx,
-                blockHeight = null,
-                timestamp = null,
-                status = TransactionStatus.PENDING,
-                type = TransactionType.OUTGOING,
-                amount = netAmount,
-                fee = fee,
-            )
+        return WalletTransaction(
+            txId = spend.txId,
+            transaction = spend.transaction,
+            blockHeight = null,
+            timestamp = null,
+            status = TransactionStatus.PENDING,
+            type = TransactionType.OUTGOING,
+            amount = outputAmount - inputAmount,
+            fee = spend.fee,
         )
     }
 
@@ -398,11 +392,7 @@ class TransactionCreator(
         return created
     }
 
-    /**
-     * Create, sign and [broadcast] a transaction, and record the spend unless the
-     * failure proves that the network did not take it. When that is not clear, the
-     * spend is recorded, so that its coins are not spent again.
-     */
+    /** Create and sign a transaction, then [broadcast] it with [submit]. */
     internal suspend fun send(
         toAddress: String,
         amount: Long,
@@ -410,26 +400,82 @@ class TransactionCreator(
         strategy: SelectionStrategy,
         rbfEnabled: Boolean,
         subtractFeeFromAmount: Boolean,
-        broadcast: suspend (rawTxHex: String) -> Result<String>
+        submit: suspend (rawTxHex: String) -> Result<String>
     ): Result<String> {
         val (unsignedTx, created) = sign(toAddress, amount, feeRate, strategy, rbfEnabled, subtractFeeFromAmount)
-        val result = broadcast(ByteVector(created.rawTx).toHex())
-        if (result.exceptionOrNull()?.provesNotBroadcast() == true) return result
+        return broadcast(unsignedTx.spend(created.transaction), submit)
+    }
 
+    /** [broadcast] a transaction that was signed outside the wallet, with [submit]. */
+    internal suspend fun broadcastSigned(
+        signed: SignedTransaction,
+        submit: suspend (rawTxHex: String) -> Result<String>
+    ): Result<String> {
+        val draft = signed.draft
+        // The draft can be old, and its keys synced since then.
+        val inputKeys = draft.inputKeys.map { publicKeyManager.findByPath(it.path) ?: it }
+        return broadcast(Spend(draft.spentUtxos, inputKeys, draft.changeKey, signed.fee, signed.transaction), submit)
+    }
+
+    /**
+     * Give the transaction of [spend] to the explorer with [submit], and record the spend
+     * unless the failure proves that the network did not take it. When that is not clear, the
+     * spend is recorded, so that its coins are not spent again.
+     *
+     * The spend is [reserve]d before, so that a process that dies during the broadcast leaves
+     * a pending entry, and that is undone after such a failure. The keys are marked used only
+     * after the broadcast, because the storage has no way to undo it.
+     */
+    private suspend fun broadcast(spend: Spend, submit: suspend (rawTxHex: String) -> Result<String>): Result<String> {
+        // Signing does not check for cancellation, and a cancelled HTTP call looks like a
+        // broadcast whose outcome is not clear.
+        currentCoroutineContext().ensureActive()
+        // Undo only what this call changes: an earlier try can have left an entry.
+        var isNew = false
+        var coins = emptyList<UnspentOutput>()
+        try {
+            isNew = !transactionStorage.exists(spend.txId)
+            coins = spend.utxos.filter { unspentOutputStorage.exists(it.id) }
+            withContext(NonCancellable) { reserve(spend, reread = true) }
+            currentCoroutineContext().ensureActive()
+        } catch (e: Exception) {
+            undoReserve(spend, coins, isNew, reread = false)
+            currentCoroutineContext().ensureActive()
+            // Not sent: a payment that can't be recorded could be paid twice.
+            return Result.failure(e)
+        }
+
+        val result = submit(ByteVector(Transaction.write(spend.transaction)).toHex())
+        val failure = result.exceptionOrNull()
+        if (failure?.provesNotBroadcast() == true) {
+            undoReserve(spend, coins, isNew, reread = failure.saysInputsSpent())
+            return result
+        }
+
+        val isBroadcast = failure == null || failure.saysAlreadyBroadcast()
         // The network may have it now: a failed or cancelled record must not hide the
         // outcome of the broadcast from the caller.
         withContext(NonCancellable) {
             try {
-                // A poll may already have recorded it from the mempool: that record stands.
-                if (!transactionStorage.exists(created.txId)) {
-                    recordOutgoingTransaction(unsignedTx, created.transaction)
-                }
+                // Reserves again: a sync can have brought the coins back during the broadcast.
+                recordSpend(spend, reread = !isBroadcast)
             } catch (e: Exception) {
-                log.e(e) { "Could not record ${created.txId} after its broadcast" }
+                log.e(e) { "Could not record ${spend.txId} after its broadcast" }
             }
         }
-        return result
+        return if (failure != null && isBroadcast) Result.success(spend.txId) else result
     }
+
+    /** Put [coins] back, and remove the pending entry if it [isNew]. */
+    private suspend fun undoReserve(spend: Spend, coins: List<UnspentOutput>, isNew: Boolean, reread: Boolean) =
+        withContext(NonCancellable) {
+            try {
+                publicKeyManager.changeCoins(spend.inputKeys, reread) { unspentOutputStorage.saveUtxos(coins) }
+                if (isNew) transactionStorage.deleteTransaction(spend.txId)
+            } catch (e: Exception) {
+                log.e(e) { "Could not undo the record of ${spend.txId}, which was not broadcast" }
+            }
+        }
 
     /** Select coins, build and sign, without a change to the wallet's state. */
     private suspend fun sign(

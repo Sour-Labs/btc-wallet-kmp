@@ -80,8 +80,9 @@ class BitcoinKit private constructor(
      */
     val events: SharedFlow<WalletEvent> = syncManager.events
 
-    // Held from the selection of coins until the spend is recorded. In send() that spans
-    // the broadcast, so a call in parallel can't take the same coins or change address.
+    // Held from the selection of coins until the spend is recorded. In send() and
+    // broadcastSigned() that spans the broadcast, so a call in parallel can't take the same
+    // coins or change address.
     private val spendMutex = Mutex()
 
     // Lifecycle
@@ -237,10 +238,12 @@ class BitcoinKit private constructor(
      * Unlike [send], this records the spend at once, before any broadcast: the coins
      * it spends leave the balance, its keys are marked used, and it shows as pending in
      * [transactions]. [broadcastTransaction] does not change that record, even when
-     * the explorer rejects the transaction. If it never reaches the network, the next
-     * full sync brings the coins back, but the pending entry stays until [clearData].
+     * the explorer rejects the transaction. The coins stay reserved for it, also
+     * across full syncs. If it never reaches the network, they come back only when a full
+     * sync finds new activity on their addresses, or with [clearData] and [start]. The
+     * pending entry stays until [clearData].
      *
-     * Waits for a [send] that is running.
+     * Waits for a [send] or [broadcastSigned] that is running.
      * @return the created transaction (not yet broadcast)
      */
     suspend fun createTransaction(
@@ -328,33 +331,36 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Broadcast a transaction from [finalizeSigned] and, once the explorer
-     * accepts it, record the spend as [send] does: spent UTXOs removed, keys
-     * marked used, a pending entry in [transactions]. Like
-     * [broadcastTransaction], it needs a running sync.
+     * Broadcast a transaction from [finalizeSigned], and record the spend as [send]
+     * does, with the same outcomes after a failure. Like [broadcastTransaction], it
+     * needs a running sync. Waits for a [send] that is running.
      *
      * @return the transaction ID if successful
      * @throws PsbtException.OtherWallet if [signed] was finalized by a kit for another wallet
      */
-    suspend fun broadcastSigned(signed: SignedTransaction): Result<String> {
-        return psbtFinalizer.broadcast(signed)
+    suspend fun broadcastSigned(signed: SignedTransaction): Result<String> = spendMutex.withLock {
+        psbtFinalizer.broadcast(signed)
     }
 
     /**
      * Create, sign, and broadcast a transaction. Like [broadcastTransaction], it needs
      * a running sync.
      *
-     * The spend is recorded after the broadcast: spent UTXOs removed, keys marked used,
-     * a pending entry in [transactions]. What a failure leaves depends on its cause:
-     * - The explorer rejected the transaction (a 4xx), or no sync is running: the
-     *   wallet's state is as it was, and a retry can use the same coins.
-     * - The outcome is not clear (a timeout, a dropped connection, a 5xx, a
-     *   cancellation), or the network has the transaction already: the spend is recorded,
-     *   because the payment may go through. Check [transactions] before a retry, which
-     *   would pay again from other coins. If the transaction never arrived, the next full
-     *   sync brings its coins back, but the pending entry stays until [clearData].
+     * The spend is recorded: spent UTXOs removed, a pending entry in [transactions] and,
+     * after the broadcast, keys marked used. What a failure leaves depends on its cause:
+     * - The network did not take the transaction: the explorer's node rejected it, the
+     *   explorer refused the request (a redirect, a 401 or a 403), the device could not
+     *   connect, or no sync is running. The wallet's state is as it was, and a retry can use
+     *   the same coins. If the rejection says `missingorspent`, the stored coins are out of
+     *   date: call [refresh] before the retry.
+     * - The outcome is not clear: a timeout, a dropped connection, a 5xx, another 4xx, or a
+     *   cancellation during the broadcast. The record stays, because the payment may go
+     *   through. Check [transactions] before a retry, which would pay again from other
+     *   coins. If the transaction never arrived, the next full sync brings its coins back,
+     *   but the pending entry stays until [clearData].
      *
-     * @return the transaction ID if successful
+     * @return the transaction ID if successful, also when the explorer answers that the
+     *   network has this transaction already
      */
     suspend fun send(
         toAddress: String,
@@ -376,7 +382,7 @@ class BitcoinKit private constructor(
                 strategy = strategy,
                 rbfEnabled = rbfEnabled,
                 subtractFeeFromAmount = subtractFeeFromAmount,
-                broadcast = syncManager::broadcastTransaction
+                submit = syncManager::broadcastTransaction
             )
         }
     }

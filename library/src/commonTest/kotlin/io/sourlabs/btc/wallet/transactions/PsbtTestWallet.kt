@@ -74,7 +74,10 @@ internal class PsbtTestWallet private constructor(
     /** When set, the fake explorer rejects broadcasts with it. */
     var broadcastFailure: Exception? = null
 
-    /** When set, saving a transaction record fails with it. */
+    /** Runs when the fake explorer gets a broadcast, before it answers. */
+    var onBroadcast: () -> Unit = {}
+
+    /** When set, looking up and saving a transaction record for a spend fails with it. */
     var recordFailure: Exception? = null
 
     /**
@@ -131,6 +134,11 @@ internal class PsbtTestWallet private constructor(
                     wallet.recordFailure?.let { throw it }
                     storage.transactionStorage.saveTransaction(transaction)
                 }
+
+                override suspend fun exists(txId: String): Boolean {
+                    wallet.recordFailure?.let { throw it }
+                    return storage.transactionStorage.exists(txId)
+                }
             }
             val transactionCreator = TransactionCreator(
                 hdWalletManager = hd,
@@ -152,6 +160,7 @@ internal class PsbtTestWallet private constructor(
             }
             val finalizer = PsbtFinalizer(config, transactionCreator) { rawTxHex ->
                 wallet.broadcasts += rawTxHex
+                wallet.onBroadcast()
                 wallet.broadcastFailure?.let { Result.failure(it) }
                     ?: Result.success(Transaction.read(rawTxHex).txid.toString())
             }
