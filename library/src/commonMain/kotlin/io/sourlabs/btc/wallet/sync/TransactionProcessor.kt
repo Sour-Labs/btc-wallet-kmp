@@ -126,13 +126,17 @@ class TransactionProcessor(
         // Check if we already have this transaction
         val existing = transactionStorage.getTransaction(apiTx.txid)
         if (existing != null) {
-            // Update confirmation status if needed
-            if (!existing.isConfirmed && apiTx.status.confirmed) {
+            // Update confirmation status if needed. After a reorg, a confirmed transaction
+            // can be in another block, or in none.
+            val moved = apiTx.status.blockHeight != null && apiTx.status.blockHeight != existing.blockHeight
+            if (apiTx.status.confirmed && (!existing.isConfirmed || moved)) {
                 transactionStorage.updateConfirmation(
                     apiTx.txid,
                     apiTx.status.blockHeight ?: 0,
                     apiTx.status.blockTime ?: 0
                 )
+            } else if (existing.status == TransactionStatus.CONFIRMED && !apiTx.status.confirmed) {
+                transactionStorage.revertConfirmation(apiTx.txid)
             } else if (existing.status == TransactionStatus.PENDING || existing.status == TransactionStatus.INVALID) {
                 transactionStorage.updateStatus(apiTx.txid, TransactionStatus.RELAYED)
             }

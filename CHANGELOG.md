@@ -58,7 +58,14 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `MultisigDescriptor` built by hand.** For an invalid key after the first one it now
   throws `WalletInitializationException`. Such a key used to fail later, when the first
   address was derived.
+- **Breaking for a custom `WalletStorage`: `TransactionStorage` has a new method,
+  `revertConfirmation(txId)`.** It must set the status to `RELAYED` and clear the block
+  height and the timestamp. The sync calls it when a chain reorg removed the block of a
+  transaction (see Fixed).
 
+- A poll now asks for `/blocks/tip/hash`, and for `/blocks/tip/height` only when the hash
+  changed. A `SyncConfig.CustomApi` server must serve both, and `/block-height/{height}`,
+  as Esplora and mempool.space do.
 - `BitcoinKit.send` and `broadcastSigned` now undo the record of the spend when the network
   did not take the transaction, and keep it when that is not clear (see Fixed).
   `createTransaction` and `createSweepTransaction` still record the spend at once, for a
@@ -93,6 +100,13 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
+- A chain reorg no longer leaves wrong data in the history. The sync now compares the hash
+  of the stored tip with the explorer's chain, also when the height did not change. After a
+  reorg, it checks again each transaction in the last 10 blocks of the old chain, and reads
+  the coins of each used address again. A transaction that is no longer in a block becomes
+  `RELAYED`, with no height or timestamp, and `TransactionStatusChanged` is emitted. One that
+  moved to another block gets its new height. It used to stay `CONFIRMED` at the old height
+  for good. A deeper reorg is not fully repaired: that needs `clearData()` and `start()`.
 - A `BitcoinKit.send` that the network did not take no longer removes the coins from the
   balance or leaves a pending transaction. A retry can use the same coins. This covers a
   rejection by the explorer's node, an explorer that did not handle the request (a 307, 308,

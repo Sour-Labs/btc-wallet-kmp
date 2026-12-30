@@ -2,6 +2,8 @@ package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.http.HttpStatusCode
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -28,6 +30,9 @@ private const val MAX_CHAIN_PAGES = 200
 // against an explorer that reports every address as used. Keys left over are
 // scanned by the next full sync.
 internal const val MAX_GAP_PASSES = 50
+// How many blocks up to the stored tip a reorg is taken to have replaced. Only the hash of
+// the stored tip is known, so the real fork point is not. Deeper reorgs are not repaired.
+private const val REORG_DEPTH = 10
 
 // Consecutive failed incremental polls tolerated before the poll loop surfaces
 // SyncState.Error. At the default 30s polling interval this lets a healthy
@@ -423,8 +428,9 @@ class SyncManager internal constructor(
         _events.emit(WalletEvent.SyncStateChanged(_syncState.value))
 
         // Fetch tip metadata in a single call. /blocks returns the 10 most recent
-        // blocks with full info; we only need the first.
-        val tip = currentApi.getBlocks().firstOrNull()
+        // blocks with full info: the first is the tip, the others help to detect a reorg.
+        val blocks = currentApi.getBlocks()
+        val tip = blocks.firstOrNull()
             ?: error("Esplora /blocks returned an empty response; backend may be misconfigured")
         val blockHeight = tip.height
         log.i { "Full sync: chain tip height=${tip.height} hash=${tip.id}" }
@@ -439,7 +445,11 @@ class SyncManager internal constructor(
         // At a new tip, no address is read yet. Say so in storage before the tip is
         // saved, so that a sync that is cancelled or killed halfway still shows. The
         // sync compares with the counts in newKeys, so the delta fetch still works.
-        if (blockInfoStorage.getLastBlockInfo()?.hash != tip.id) {
+        val storedTip = blockInfoStorage.getLastBlockInfo()
+        if (storedTip != null && isReorg(currentApi, storedTip, blocks)) {
+            log.i { "Full sync: chain reorg, the block at height ${storedTip.height} is no longer ${storedTip.hash}" }
+            newKeys = rollBackReorg(currentApi, storedTip, newKeys)
+        } else if (storedTip?.hash != tip.id) {
             newKeys.forEach { markUnread(it) }
         }
         // Saved before the loops: confirmations need it for the UTXOs that the sync stores.
@@ -544,6 +554,73 @@ class SyncManager internal constructor(
             "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
                 "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
         }
+    }
+
+    /**
+     * Whether the chain of the explorer, whose newest blocks are [blocks], no longer has
+     * [storedTip]. A chain that ends below it counts as one: what the wallet stored about
+     * the blocks above is not confirmed there.
+     */
+    private suspend fun isReorg(
+        currentApi: BlockchainExplorerApi,
+        storedTip: BlockInfo,
+        blocks: List<ApiBlock>
+    ): Boolean {
+        if (blocks.first().height < storedTip.height) return true
+        val hash = blocks.firstOrNull { it.height == storedTip.height }?.id
+            ?: currentApi.getBlockHash(storedTip.height)
+        return hash != storedTip.hash
+    }
+
+    /**
+     * Correct the confirmation data of the stored transactions in the last [REORG_DEPTH]
+     * blocks up to [storedTip], which a reorg replaced. Call this before the new tip is
+     * saved: when it fails, the next sync then finds the same reorg and repeats it.
+     *
+     * @return [keys], marked so that this sync reads the coins of each used address again.
+     *   The counts of an address can be the same as before the reorg, while its transactions
+     *   or their blocks are not.
+     */
+    private suspend fun rollBackReorg(
+        currentApi: BlockchainExplorerApi,
+        storedTip: BlockInfo,
+        keys: List<WalletPublicKey>
+    ): List<WalletPublicKey> {
+        val affected = transactionStorage.getTransactionsByStatus(TransactionStatus.CONFIRMED)
+            .filter { tx -> tx.blockHeight?.let { it > storedTip.height - REORG_DEPTH } == true }
+        // All requests come first, so that a failed one leaves the storage as it was.
+        val statuses = affected.map { tx ->
+            try {
+                currentApi.getTransaction(tx.txId).status
+            } catch (e: ClientRequestException) {
+                if (e.response.status != HttpStatusCode.NotFound) throw e
+                null // The network dropped it.
+            }
+        }
+
+        // The delta fetch ends at the newest transaction of the last sync. If the reorg can
+        // have moved that one, unknown transactions can now be below it, so forget it.
+        val affectedIds = affected.map { it.txId }.toSet()
+        val unreadKeys = keys.map { key ->
+            val forgetTxs = key.lastSyncedChainTipTxid in affectedIds
+            publicKeyManager.markUnread(key.path, forgetTxs)
+            key.copy(
+                lastSyncedChainTxCount = UNREAD_TX_COUNT,
+                lastSyncedChainTipTxid = key.lastSyncedChainTipTxid.takeUnless { forgetTxs }
+            )
+        }
+
+        for ((tx, status) in affected.zip(statuses)) {
+            val height = status?.blockHeight
+            if (status?.confirmed == true && height != null) {
+                transactionStorage.updateConfirmation(tx.txId, height, status.blockTime ?: 0)
+            } else {
+                log.i { "Reorg: txId=${tx.txId} is no longer confirmed" }
+                transactionStorage.revertConfirmation(tx.txId)
+                _events.emit(WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED))
+            }
+        }
+        return unreadKeys
     }
 
     /** Record that the address of [key] is not read at the stored tip. */
@@ -765,19 +842,18 @@ class SyncManager internal constructor(
         val stateBeforePoll = _syncState.value
 
         try {
-            // Check for new blocks
-            val currentHeight = currentApi.getBlockHeight()
+            // Check for a new tip. The hash also changes when a reorg replaces the tip with a
+            // block at the same height. A lower height is no reason to sync: one server of
+            // the explorer can lag behind another.
             val lastBlock = blockInfoStorage.getLastBlockInfo()
+            val tipChanged = lastBlock == null ||
+                (currentApi.getTipHash() != lastBlock.hash && currentApi.getBlockHeight() >= lastBlock.height)
 
-            if (lastBlock == null || currentHeight > lastBlock.height) {
-                log.i {
-                    "Incremental sync: new block detected " +
-                        "(${lastBlock?.height ?: "none"}→$currentHeight), running full sync"
-                }
-                // New block detected, do full sync
+            if (tipChanged) {
+                log.i { "Incremental sync: new chain tip (stored height=${lastBlock?.height}), running full sync" }
                 performFullSync()
             } else {
-                log.d { "Incremental sync: no new blocks (height=$currentHeight), checking unconfirmed txs" }
+                log.d { "Incremental sync: no new blocks (height=${lastBlock.height}), checking unconfirmed txs" }
                 // Just check unconfirmed transactions
                 checkUnconfirmedTransactions()
 

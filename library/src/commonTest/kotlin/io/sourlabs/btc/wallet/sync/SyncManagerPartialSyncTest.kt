@@ -70,7 +70,9 @@ class SyncManagerPartialSyncTest {
                 request.url.host == "down.test" -> null
                 request.url.host == "no-addresses.test" && path.startsWith("/address/") -> null
                 allAddressesFail && path.startsWith("/address/") -> null
-                path == "/blocks/tip/height" -> if (tipFails) null else "$height"
+                path == "/blocks/tip/hash" -> if (tipFails) null else "b$height"
+                path == "/blocks/tip/height" -> "$height"
+                path.startsWith("/block-height/") -> "b${path.substringAfterLast('/')}"
                 path == "/blocks" -> if (blocksFail) null else
                     """[{"id":"b$height","height":$height,"version":1,"timestamp":1,"tx_count":1,"size":1,""" +
                         """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1,"difficulty":1}]"""
@@ -142,7 +144,7 @@ class SyncManagerPartialSyncTest {
 
         init {
             onRequest = { path ->
-                if (path == "/blocks/tip/height") {
+                if (path == "/blocks/tip/hash") {
                     reached.send(Unit)
                     release.receive()
                 }
@@ -543,7 +545,7 @@ class SyncManagerPartialSyncTest {
         val secondPoll = CompletableDeferred<Unit>()
         var polls = 0
         onRequest = { path ->
-            if (path == "/blocks/tip/height") {
+            if (path == "/blocks/tip/hash") {
                 if (++polls == 1) {
                     firstPoll.complete(Unit)
                     failFirstPoll.await()

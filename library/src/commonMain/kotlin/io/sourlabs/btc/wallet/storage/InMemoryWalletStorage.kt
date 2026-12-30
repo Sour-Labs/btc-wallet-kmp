@@ -136,6 +136,16 @@ private class InMemoryTransactionStorage : TransactionStorage {
         }
     }
 
+    override suspend fun revertConfirmation(txId: String): Unit = mutex.withLock {
+        transactions[txId]?.let { tx ->
+            transactions[txId] = tx.copy(
+                blockHeight = null,
+                timestamp = null,
+                status = TransactionStatus.RELAYED
+            )
+        }
+    }
+
     override suspend fun exists(txId: String): Boolean = mutex.withLock {
         transactions.containsKey(txId)
     }

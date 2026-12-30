@@ -56,6 +56,12 @@ interface TransactionStorage {
     suspend fun updateConfirmation(txId: String, blockHeight: Int, timestamp: Long)
 
     /**
+     * Undo [updateConfirmation], for a transaction whose block a chain reorg removed: set the
+     * status to [TransactionStatus.RELAYED], and clear the block height and the timestamp.
+     */
+    suspend fun revertConfirmation(txId: String)
+
+    /**
      * Check if a transaction exists.
      */
     suspend fun exists(txId: String): Boolean
