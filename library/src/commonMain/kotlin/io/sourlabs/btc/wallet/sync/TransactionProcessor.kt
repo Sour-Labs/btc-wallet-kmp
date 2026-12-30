@@ -27,6 +27,8 @@ class TransactionProcessor internal constructor(
     // A transaction confirmed above this height stays confirmed when the explorer lists it as
     // unconfirmed: the server that answered can lag behind.
     private val revertUpToHeight: Int,
+    // The transactions that are stored as confirmed, but whose block can be gone.
+    private val unsettledTxIds: Set<String>,
     // Called after each change of a stored transaction's status.
     private val onStatusChanged: suspend (txId: String, old: TransactionStatus, new: TransactionStatus) -> Unit
 ) {
@@ -37,13 +39,14 @@ class TransactionProcessor internal constructor(
         addressConverter: AddressConverter
     ) : this(
         publicKeyManager, transactionStorage, utxoStorage, addressConverter,
-        revertUpToHeight = Int.MAX_VALUE, onStatusChanged = { _, _, _ -> }
+        revertUpToHeight = Int.MAX_VALUE, unsettledTxIds = emptySet(), onStatusChanged = { _, _, _ -> }
     )
 
     /**
      * Process transactions for an address and update storage. A pending transaction that
      * conflicts with one of them becomes [TransactionStatus.INVALID], and so does a relayed
-     * one that conflicts with a confirmed one.
+     * one that conflicts with a confirmed one, even if the mempool still lists it: that answer
+     * can lag behind.
      * @return list of new or updated transactions
      */
     suspend fun processTransactions(
@@ -52,19 +55,20 @@ class TransactionProcessor internal constructor(
         currentBlockHeight: Int
     ): List<WalletTransaction> {
         val processedTxs = mutableListOf<WalletTransaction>()
+        val inBlockTxIds = transactions.filter { it.status.confirmed }.map { it.txid }.toSet()
 
         for (apiTx in transactions) {
+            if (!apiTx.status.confirmed && isDoubleSpent(apiTx, unsettledTxIds - inBlockTxIds)) continue
             val walletTx = processTransaction(apiTx, currentBlockHeight)
             if (walletTx != null) {
                 transactionStorage.saveTransaction(walletTx)
                 processedTxs.add(walletTx)
             }
         }
-        val knownTxIds = transactions.map { it.txid }.toSet()
+        val allTxIds = transactions.map { it.txid }.toSet()
         for ((inBlock, txs) in transactions.groupBy { it.status.confirmed }) {
-            val spentCoins = txs.flatMap { it.vin }
-                .map { UnspentOutput.idOf(buildOutPoint(it.txid, it.vout)) }
-                .toSet()
+            val knownTxIds = if (inBlock) inBlockTxIds else allTxIds
+            val spentCoins = txs.flatMap { it.spentCoins() }.toSet()
             for (tx in transactionStorage.invalidateConflicts(knownTxIds, spentCoins, inBlock)) {
                 onStatusChanged(tx.txId, tx.status, TransactionStatus.INVALID)
             }
@@ -72,6 +76,24 @@ class TransactionProcessor internal constructor(
 
         return processedTxs
     }
+
+    /**
+     * Whether a stored confirmed transaction, other than [unsettled], spends a coin of the
+     * unconfirmed [apiTx]. Looked up only for a transaction that is new or invalid: a pending
+     * or relayed one becomes invalid when the confirmed one is stored.
+     */
+    private suspend fun isDoubleSpent(apiTx: ApiTransaction, unsettled: Set<String>): Boolean {
+        val status = transactionStorage.getTransaction(apiTx.txid)?.status
+        if (status != null && status != TransactionStatus.INVALID) return false
+        val coins = apiTx.spentCoins()
+        return transactionStorage.getTransactionsByStatus(TransactionStatus.CONFIRMED).any { tx ->
+            tx.txId !in unsettled && tx.transaction.txIn.any { UnspentOutput.idOf(it.outPoint) in coins }
+        }
+    }
+
+    /** The ids of the coins that this transaction spends. */
+    private fun ApiTransaction.spentCoins(): Set<String> =
+        vin.map { UnspentOutput.idOf(buildOutPoint(it.txid, it.vout)) }.toSet()
 
     /**
      * Process UTXOs for an address and update storage.

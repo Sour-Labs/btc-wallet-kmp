@@ -10,7 +10,8 @@ data class BlockInfo(
     val height: Int,
 
     /**
-     * Block hash in hex.
+     * Block hash in hex. In the stored tip, it is empty after a sync with an explorer whose
+     * chain ended below it: the next sync at that height then checks the recent transactions.
      */
     val hash: String,
 

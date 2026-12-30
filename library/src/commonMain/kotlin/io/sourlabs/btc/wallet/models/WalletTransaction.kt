@@ -44,7 +44,13 @@ data class WalletTransaction(
     /**
      * Transaction fee in satoshis (null if unknown).
      */
-    val fee: Long? = null
+    val fee: Long? = null,
+
+    /**
+     * Whether a chain reorg once removed the block of this transaction. If the explorer then
+     * no longer knows it either, it becomes [TransactionStatus.INVALID].
+     */
+    val lostBlock: Boolean = false
 ) {
     /**
      * Number of confirmations (0 if unconfirmed).

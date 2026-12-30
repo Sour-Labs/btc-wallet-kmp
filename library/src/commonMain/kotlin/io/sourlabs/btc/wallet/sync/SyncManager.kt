@@ -13,6 +13,7 @@ import io.sourlabs.btc.wallet.models.confirmations
 import io.sourlabs.btc.wallet.storage.BlockInfoStorage
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidate
 import io.sourlabs.btc.wallet.storage.invalidateConflicts
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
@@ -33,6 +34,10 @@ internal const val MAX_GAP_PASSES = 50
 // How many blocks up to the stored tip a reorg is taken to have replaced. Only the hash of
 // the stored tip is known, so the real fork point is not. Deeper reorgs are not fully repaired.
 private const val REORG_DEPTH = 10
+// The hash of the stored tip after a sync with an explorer whose chain ended below it. That
+// can be another chain, so the next sync can't trust what is stored near the tip. It is in
+// storage, so it also holds after a restart.
+private const val NOT_COMPARED = ""
 
 // Consecutive failed incremental polls tolerated before the poll loop surfaces
 // SyncState.Error. At the default 30s polling interval this lets a healthy
@@ -111,10 +116,8 @@ class SyncManager internal constructor(
     // warnings of the current Synced can miss some. The next clean poll counts them again.
     private var warningsOutdated = false
 
-    // The transactions that lost their block since this object was created. When the explorer
-    // no longer knows one of them, a poll marks it INVALID. For any other relayed one, a 404
-    // can also mean that it is still new to the server that answers.
-    private val orphanedTxIds = mutableSetOf<String>()
+    // The transactions whose status or block changed since the last correctCoins().
+    private val changedTxIds = mutableSetOf<String>()
 
     // Held by the start sync with all its fallbacks, by each poll and by each refresh(),
     // for all that they do to the state and the client. So none of them sees or changes
@@ -450,11 +453,13 @@ class SyncManager internal constructor(
         // saved, so that a sync that is cancelled or killed halfway still shows. The
         // sync compares with the counts in newKeys, so the delta fetch still works.
         val storedTip = blockInfoStorage.getLastBlockInfo()
-        val isReorg = storedTip != null && isReorg(currentApi, storedTip, blocks)
         val check = ChainCheck(
-            storedTip?.height, tip.height, isReorg,
-            transactionStorage.getTransactionsByStatus(TransactionStatus.CONFIRMED)
+            storedTip, compareStoredTip(currentApi, storedTip, blocks), blocks,
+            // Without a new tip there are no suspects, so the history is not read.
+            if (storedTip == null || storedTip.hash == tip.id) emptyList()
+            else transactionStorage.getTransactionsByStatus(TransactionStatus.CONFIRMED)
         )
+        val isKept = check.storedTip == StoredTip.KEPT
         if (storedTip?.hash != tip.id) {
             newKeys = newKeys.map { key ->
                 // The delta fetch ends at the newest transaction of the last sync. If that one
@@ -462,14 +467,20 @@ class SyncManager internal constructor(
                 val forgetTxs = key.lastSyncedChainTipTxid in check.suspectTxIds
                 publicKeyManager.markUnread(key.path, forgetTxs)
                 // After a reorg, the counts can be the same while the transactions are not.
-                if (isReorg || forgetTxs) key.copy(lastSyncedChainTxCount = UNREAD_TX_COUNT) else key
+                if (!isKept || forgetTxs) key.copy(lastSyncedChainTxCount = UNREAD_TX_COUNT) else key
             }
         }
         // Saved before the loops: confirmations need it for the UTXOs that the sync stores.
         // With suspects, it is saved after their check instead: if this sync ends before that,
-        // the next one finds the same reorg and repeats the work.
-        val saveTipLast = isReorg || check.suspectTxIds.isNotEmpty()
-        if (!saveTipLast) saveTip(blockInfo)
+        // the next one finds the same reorg and repeats the work. A lower tip is not saved: the
+        // blocks above it can be replaced, and the next sync must still check them.
+        val saveTipLast = !isKept || check.suspects.isNotEmpty()
+        if (storedTip != null && tip.height < storedTip.height) {
+            log.i { "Full sync: the explorer is behind the stored tip (height=${storedTip.height}), keeping it" }
+            blockInfoStorage.saveBlockInfo(storedTip.copy(hash = NOT_COMPARED))
+        } else if (!saveTipLast) {
+            saveTip(blockInfo)
+        }
 
         // Probe each address first. A used address extends the gap, which derives new
         // keys, so repeat with only the new keys until a pass derives none. The
@@ -557,10 +568,9 @@ class SyncManager internal constructor(
             )
         }
 
-        if (saveTipLast) {
-            checkSuspects(currentApi, check)
-            saveTip(blockInfo)
-        }
+        val settled = checkSuspects(currentApi, check)
+        correctCoins()
+        if (saveTipLast && settled) saveTip(blockInfo)
 
         val synced = setSynced()
         synced.warnings.lastOrNull { it.failedAddresses > 0 }?.let {
@@ -576,115 +586,191 @@ class SyncManager internal constructor(
         }
     }
 
+    /** What a full sync knows about the block of the stored tip. */
+    private enum class StoredTip {
+        /** The explorer's chain has it, or ends below it. Also when there is no stored tip. */
+        KEPT,
+
+        /** The explorer's chain has another block at its height: a reorg. */
+        REPLACED,
+
+        /** The explorer can't tell, or the last sync could not compare it. */
+        UNKNOWN
+    }
+
     /**
-     * What one full sync must know about the blocks that a reorg can have replaced. [confirmed]
-     * are the transactions that the wallet stored as confirmed before this sync.
+     * What one full sync must know about the blocks that a reorg can have replaced. [blocks]
+     * are the newest ones of the explorer's chain. [confirmed] are the transactions that the
+     * wallet stored as confirmed before this sync.
      */
     private class ChainCheck(
-        storedHeight: Int?,
-        val tipHeight: Int,
-        val isReorg: Boolean,
+        private val stored: BlockInfo?,
+        val storedTip: StoredTip,
+        private val blocks: List<ApiBlock>,
         confirmed: List<WalletTransaction>
     ) {
+        val tipHeight = blocks.first().height
+
         /** The highest block that is taken to be the same in the old and the new chain. */
-        val safeHeight = minOf(storedHeight ?: tipHeight, tipHeight) - REORG_DEPTH
+        val safeHeight = minOf(stored?.height ?: tipHeight, tipHeight) - REORG_DEPTH
 
         /** The transactions of [confirmed] above [safeHeight]. */
         val recentTxIds: Set<String>
 
         /**
-         * The transactions of [confirmed] whose block can be gone. Without a reorg, those are
-         * the ones above the stored tip: the hash of their block was never compared, as after
-         * a sync with a server that lagged behind. One above the explorer's tip waits for a
-         * later sync, because this explorer can't know its block.
+         * The transactions of [confirmed] whose block can be gone. When the stored tip was kept,
+         * those are the ones above it: the hash of their block was never compared. One above the
+         * explorer's tip waits for a later sync, because this explorer can't know its block.
          */
+        val suspects: List<WalletTransaction>
         val suspectTxIds: Set<String>
 
-        /** The transactions that an address read of this sync listed in a block. */
-        val listedInBlock = mutableSetOf<String>()
+        /** The transactions that this sync read in a block of the explorer's chain, and stored. */
+        val storedInBlock = mutableSetOf<String>()
 
         init {
-            val heights = confirmed.associate { it.txId to (it.blockHeight ?: 0) }
-            val comparedHeight = if (isReorg) safeHeight else storedHeight ?: tipHeight
-            recentTxIds = heights.filterValues { it > safeHeight }.keys
-            suspectTxIds = heights.filterValues { it > comparedHeight && it <= tipHeight }.keys
+            val recent = confirmed.filter { (it.blockHeight ?: 0) > safeHeight }
+            val comparedHeight = if (storedTip == StoredTip.KEPT) stored?.height ?: tipHeight else safeHeight
+            recentTxIds = recent.map { it.txId }.toSet()
+            suspects = recent.filter { (it.blockHeight ?: 0) in comparedHeight + 1..tipHeight }
+            suspectTxIds = suspects.map { it.txId }.toSet()
+        }
+
+        /** Whether [status] names a block that is known not to be in the explorer's chain. */
+        fun isOtherChain(status: ApiTxStatus): Boolean {
+            val hash = status.blockHash ?: return false
+            if (storedTip == StoredTip.REPLACED && hash == stored?.hash) return true
+            return blocks.any { it.height == status.blockHeight && it.id != hash }
         }
     }
 
     /**
-     * Whether the chain of the explorer, whose newest blocks are [blocks], no longer has
-     * [storedTip]. A chain that ends below it is no sign of that: one server of the explorer
-     * can lag behind another. When the explorer can't tell, this is true: the sync then only
-     * reads more, and still changes only what the explorer shows differently.
+     * Whether the chain of the explorer, whose newest blocks are [blocks], still has [stored].
+     * A chain that ends below it is no sign of a reorg: one server of the explorer can lag
+     * behind another.
      */
-    private suspend fun isReorg(
+    private suspend fun compareStoredTip(
         currentApi: BlockchainExplorerApi,
-        storedTip: BlockInfo,
+        stored: BlockInfo?,
         blocks: List<ApiBlock>
-    ): Boolean {
-        if (blocks.first().height < storedTip.height) return false
-        val hash = blocks.firstOrNull { it.height == storedTip.height }?.id ?: try {
-            currentApi.getBlockHash(storedTip.height)
+    ): StoredTip {
+        if (stored == null || blocks.first().height < stored.height) return StoredTip.KEPT
+        if (stored.hash == NOT_COMPARED) return StoredTip.UNKNOWN
+        val hash = blocks.firstOrNull { it.height == stored.height }?.id ?: try {
+            currentApi.getBlockHash(stored.height)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.w(e) { "Full sync: no block hash for height ${storedTip.height}, reading as after a reorg" }
-            return true
+            log.w(e) { "Full sync: no block hash for height ${stored.height}, checking the recent transactions" }
+            return StoredTip.UNKNOWN
         }
-        if (hash == storedTip.hash) return false
-        log.i { "Full sync: chain reorg, the block at height ${storedTip.height} is no longer ${storedTip.hash}" }
-        return true
+        if (hash == stored.hash) return StoredTip.KEPT
+        log.i { "Full sync: chain reorg, the block at height ${stored.height} is no longer ${stored.hash}" }
+        return StoredTip.REPLACED
     }
 
     /**
      * Settle what the address reads of this sync left open: ask for each suspect of [check]
-     * that is still stored as confirmed, and that no address listed in a block. Then clear the
-     * height of each coin whose transaction is no longer confirmed, which is left where the
-     * read of an address failed. Without that, the coin would still count as spendable.
+     * that is still stored as confirmed, and that no address read stored in a block.
+     * @return false if one stays open. The stored tip must stay then, so that the next sync
+     * finds the same suspects.
      */
-    private suspend fun checkSuspects(currentApi: BlockchainExplorerApi, check: ChainCheck) {
-        val open = transactionStorage.getTransactionsByStatus(TransactionStatus.CONFIRMED)
-            .filter { it.txId in check.suspectTxIds && it.txId !in check.listedInBlock }
-        for (tx in open) {
-            var newStatus = TransactionStatus.RELAYED
+    private suspend fun checkSuspects(currentApi: BlockchainExplorerApi, check: ChainCheck): Boolean {
+        var settled = true
+        for (tx in check.suspects) {
+            if (tx.txId in check.storedInBlock) continue
+            if (transactionStorage.getTransaction(tx.txId)?.status != TransactionStatus.CONFIRMED) continue
             val found = try {
                 currentApi.getTransaction(tx.txId).status
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Without an answer it can't count as confirmed. As RELAYED, each poll asks again.
-                log.w(e) { "Reorg: could not get txId=${tx.txId}" }
-                if (e.isNotFound()) newStatus = TransactionStatus.INVALID
+                log.w(e) { "Full sync: could not get txId=${tx.txId}" }
+                if (e.isNotFound()) {
+                    transactionStorage.revertConfirmation(tx.txId)
+                    onInvalidated(transactionStorage.invalidate(listOf(tx)))
+                    continue
+                }
                 null
             }
             val height = found?.blockHeight
-            if (found?.confirmed == true && height != null) {
-                transactionStorage.updateConfirmation(tx.txId, height, found.blockTime ?: 0)
-            } else {
-                transactionStorage.revertConfirmation(tx.txId)
-                if (newStatus == TransactionStatus.INVALID) transactionStorage.updateStatus(tx.txId, newStatus)
-                onStatusChanged(tx.txId, tx.status, newStatus)
-            }
-        }
+            when {
+                // This server is still on the old chain.
+                found != null && check.isOtherChain(found) -> settled = false
 
-        publicKeyManager.correctCoins {
-            for (coin in utxoStorage.getAllUtxos().filter { it.blockHeight != null }) {
-                val status = transactionStorage.getTransaction(coin.transactionHash.toHex())?.status
-                if (status != null && status != TransactionStatus.CONFIRMED) {
-                    utxoStorage.saveUtxo(coin.copy(blockHeight = null))
+                found?.confirmed == true && height != null -> {
+                    transactionStorage.updateConfirmation(tx.txId, height, found.blockTime ?: 0)
+                    changedTxIds += tx.txId
+                    invalidateConflicts(tx, inBlock = true)
+                }
+
+                // A failed request is no sign of a reorg.
+                found == null && check.storedTip != StoredTip.REPLACED -> settled = false
+
+                // After a reorg, it can't count as confirmed without an answer. As RELAYED,
+                // each poll asks again.
+                else -> {
+                    transactionStorage.revertConfirmation(tx.txId)
+                    onStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
                 }
             }
         }
+        return settled
+    }
+
+    /**
+     * Make the stored coins follow the transactions that changed, also where the read of an
+     * address failed: a coin gets the height of its transaction, and those of an invalid one
+     * are deleted. The next full sync reads the coins of their addresses again.
+     * @return whether a coin changed
+     */
+    private suspend fun correctCoins(): Boolean {
+        val invalid = transactionStorage.getTransactionsByStatus(TransactionStatus.INVALID).map { it.txId }.toSet()
+        val heights = (changedTxIds - invalid).mapNotNull { transactionStorage.getTransaction(it) }
+            .associate { it.txId to it.blockHeight }
+        fun UnspentOutput.isWrong(): Boolean {
+            val txId = transactionHash.toHex()
+            return txId in invalid || (txId in heights && heights[txId] != blockHeight)
+        }
+
+        val wrong = if (invalid.isEmpty() && heights.isEmpty()) emptyList()
+        else utxoStorage.getAllUtxos().filter { it.isWrong() }
+        if (wrong.isNotEmpty()) {
+            val keys = wrong.mapNotNull { publicKeyManager.findByPath(it.publicKeyPath) }
+            publicKeyManager.changeCoins(keys, reread = true) {
+                // Read again: a spend can have changed them since.
+                for (coin in wrong.mapNotNull { utxoStorage.getUtxo(it.id) }) {
+                    val txId = coin.transactionHash.toHex()
+                    if (txId in invalid) utxoStorage.deleteUtxo(coin.id)
+                    else utxoStorage.saveUtxo(coin.copy(blockHeight = heights[txId]))
+                }
+            }
+        }
+        changedTxIds.clear()
+        return wrong.isNotEmpty()
     }
 
     private fun Exception.isNotFound() =
         this is ClientRequestException && response.status == HttpStatusCode.NotFound
 
-    /** Emit a changed status, and remember the transactions that lost their block. */
+    /** Emit a changed status, and remember to correct the coins of the transaction. */
     private suspend fun onStatusChanged(txId: String, old: TransactionStatus, new: TransactionStatus) {
         log.i { "Status of txId=$txId: $old → $new" }
-        if (old == TransactionStatus.CONFIRMED) orphanedTxIds += txId
+        changedTxIds += txId
         _events.emit(WalletEvent.TransactionStatusChanged(txId, old, new))
+    }
+
+    /** Report the transactions that became invalid, given as they were [before]. */
+    private suspend fun onInvalidated(before: List<WalletTransaction>) =
+        before.forEach { onStatusChanged(it.txId, it.status, TransactionStatus.INVALID) }
+
+    /**
+     * Mark the stored transactions that conflict with [tx], which the network has.
+     * @return those that it marked
+     */
+    private suspend fun invalidateConflicts(tx: WalletTransaction, inBlock: Boolean): List<WalletTransaction> {
+        val spentCoins = tx.transaction.txIn.map { UnspentOutput.idOf(it.outPoint) }.toSet()
+        return transactionStorage.invalidateConflicts(setOf(tx.txId), spentCoins, inBlock).also { onInvalidated(it) }
     }
 
     private suspend fun saveTip(tip: BlockInfo) {
@@ -831,7 +917,8 @@ class SyncManager internal constructor(
             transactionStorage,
             utxoStorage,
             addressConverter,
-            revertUpToHeight = if (check.isReorg) check.tipHeight else check.safeHeight,
+            revertUpToHeight = if (check.storedTip == StoredTip.REPLACED) check.tipHeight else check.safeHeight,
+            unsettledTxIds = check.suspectTxIds - check.storedInBlock,
             onStatusChanged = ::onStatusChanged
         )
 
@@ -841,6 +928,7 @@ class SyncManager internal constructor(
         val endHeight = if (prevTip in check.recentTxIds) check.safeHeight else -1
 
         val newConfirmed = mutableListOf<ApiTransaction>()
+        val listedInBlock = mutableSetOf<String>()
         var newTip = prevTip.takeUnless { cursorMoved }
         if (chainChanged) {
             if (curChain == 0) {
@@ -856,7 +944,8 @@ class SyncManager internal constructor(
                         newTip = page.first().txid
                     }
                     for (tx in page) {
-                        if (tx.status.confirmed) check.listedInBlock += tx.txid
+                        requireSameChain(check, tx.status)
+                        if (tx.status.confirmed) listedInBlock += tx.txid
                         if (tx.txid == prevTip && !cursorMoved) break@pageLoop
                         if ((tx.status.blockHeight ?: Int.MAX_VALUE) <= endHeight) break@pageLoop
                         newConfirmed += tx
@@ -874,7 +963,8 @@ class SyncManager internal constructor(
         // count may be unchanged) and "tx confirmed without net change".
         // The answer can lag behind the one that listed a transaction in a block, which counts.
         val mempoolTxs = if (curMempool > 0) {
-            currentApi.getAddressMempoolTxs(address).filter { it.txid !in check.listedInBlock }
+            currentApi.getAddressMempoolTxs(address)
+                .filter { it.txid !in listedInBlock && it.txid !in check.storedInBlock }
         } else {
             emptyList()
         }
@@ -883,7 +973,7 @@ class SyncManager internal constructor(
         // whenever a count changed. For zero-activity addresses we know /utxo
         // returns []; skip the network call and let processUtxos prune locally.
         val utxos = if (curChain + curMempool > 0) {
-            currentApi.getAddressUtxos(address)
+            currentApi.getAddressUtxos(address).onEach { requireSameChain(check, it.status) }
         } else {
             emptyList()
         }
@@ -911,6 +1001,19 @@ class SyncManager internal constructor(
                 chainTxCount = curChain,
                 mempoolTxCount = curMempool,
                 chainTipTxid = newTip
+            )
+            newConfirmed.filter { it.status.confirmed }.mapTo(check.storedInBlock) { it.txid }
+        }
+    }
+
+    /**
+     * Fail the read of an address when a server on another chain than the blocks of this sync
+     * answered. Stored, that answer would hide what a reorg changed.
+     */
+    private fun requireSameChain(check: ChainCheck, status: ApiTxStatus) {
+        if (check.isOtherChain(status)) {
+            throw IllegalStateException(
+                "The explorer answered with block ${status.blockHash}, which is not in its chain"
             )
         }
     }
@@ -991,9 +1094,13 @@ class SyncManager internal constructor(
         if (unconfirmed.isEmpty()) return
         log.d { "Checking ${unconfirmed.size} unconfirmed tx(s) for confirmation" }
 
+        val currentApi = api ?: return
+        val invalidated = mutableSetOf<String>()
         for (tx in unconfirmed) {
+            if (tx.txId in invalidated) continue
             try {
-                val apiTx = api?.getTransaction(tx.txId) ?: continue
+                val apiTx = currentApi.getTransaction(tx.txId)
+                if (tx.lostBlock && isInLostBlock(currentApi, apiTx.status)) continue
 
                 if (apiTx.status.confirmed && apiTx.status.blockHeight != null) {
                     log.i { "Tx confirmed: txId=${tx.txId} at height=${apiTx.status.blockHeight}" }
@@ -1002,6 +1109,7 @@ class SyncManager internal constructor(
                         apiTx.status.blockHeight,
                         apiTx.status.blockTime ?: 0
                     )
+                    changedTxIds += tx.txId
 
                     _events.emit(
                         WalletEvent.TransactionStatusChanged(
@@ -1018,20 +1126,37 @@ class SyncManager internal constructor(
                     )
                 }
 
-                val spentCoins = tx.transaction.txIn.map { UnspentOutput.idOf(it.outPoint) }.toSet()
-                val conflicts =
-                    transactionStorage.invalidateConflicts(setOf(tx.txId), spentCoins, apiTx.status.confirmed)
-                for (conflict in conflicts) {
-                    onStatusChanged(conflict.txId, conflict.status, TransactionStatus.INVALID)
-                }
+                invalidateConflicts(tx, apiTx.status.confirmed).mapTo(invalidated) { it.txId }
             } catch (e: Exception) {
-                if (e.isNotFound() && tx.status == TransactionStatus.RELAYED && tx.txId in orphanedTxIds) {
-                    transactionStorage.updateStatus(tx.txId, TransactionStatus.INVALID)
-                    onStatusChanged(tx.txId, tx.status, TransactionStatus.INVALID)
+                // For one that never had a block, a 404 can also mean that it is still new to
+                // the server that answers.
+                if (e.isNotFound() && tx.status == TransactionStatus.RELAYED && tx.lostBlock) {
+                    val marked = transactionStorage.invalidate(listOf(tx))
+                    onInvalidated(marked)
+                    marked.mapTo(invalidated) { it.txId }
                     continue
                 }
                 log.w(e) { "Failed to check status for txId=${tx.txId}; continuing" }
             }
+        }
+        if (correctCoins()) _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
+    }
+
+    /**
+     * Whether [status], of a transaction that lost its block, can still name that block: a
+     * server that lags behind can answer so. Also true when the explorer can't tell. The next
+     * full sync confirms the transaction then.
+     */
+    private suspend fun isInLostBlock(currentApi: BlockchainExplorerApi, status: ApiTxStatus): Boolean {
+        val height = status.blockHeight ?: return false
+        val hash = status.blockHash ?: return false
+        return try {
+            currentApi.getBlockHash(height) != hash
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w(e) { "No block hash for height $height" }
+            true
         }
     }
 

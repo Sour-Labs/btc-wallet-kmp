@@ -57,7 +57,8 @@ interface TransactionStorage {
 
     /**
      * Undo [updateConfirmation], for a transaction whose block a chain reorg removed: set the
-     * status to [TransactionStatus.RELAYED], and clear the block height and the timestamp.
+     * status to [TransactionStatus.RELAYED], clear the block height and the timestamp, and set
+     * [WalletTransaction.lostBlock].
      */
     suspend fun revertConfirmation(txId: String)
 

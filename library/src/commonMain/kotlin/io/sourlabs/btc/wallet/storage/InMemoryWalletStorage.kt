@@ -141,7 +141,8 @@ private class InMemoryTransactionStorage : TransactionStorage {
             transactions[txId] = tx.copy(
                 blockHeight = null,
                 timestamp = null,
-                status = TransactionStatus.RELAYED
+                status = TransactionStatus.RELAYED,
+                lostBlock = true
             )
         }
     }

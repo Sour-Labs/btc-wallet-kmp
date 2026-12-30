@@ -162,9 +162,9 @@ class PublicKeyManager(
         }
 
     /**
-     * [change] the stored coins of [keys] for a spend. With [reread], the next full sync
-     * reads those coins again even if the explorer reports no new activity, which frees the
-     * locked coins of a transaction that never arrived. Only that read removes the mark.
+     * [change] the stored coins of [keys], for a spend or a correction. With [reread], the next
+     * full sync reads those coins again even if the explorer reports no new activity, which frees
+     * the locked coins of a transaction that never arrived. Only that read removes the mark.
      */
     internal suspend fun changeCoins(keys: List<WalletPublicKey>, reread: Boolean, change: suspend () -> Unit) =
         coinsMutex.withLock {
@@ -174,9 +174,6 @@ class PublicKeyManager(
             }
             change()
         }
-
-    /** [correct] stored coins while no spend can change them. */
-    internal suspend fun correctCoins(correct: suspend () -> Unit) = coinsMutex.withLock { correct() }
 
     /**
      * Record that the address of [path] is not read at the stored tip. With [forgetTxs], the

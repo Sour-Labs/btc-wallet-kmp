@@ -59,9 +59,11 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   throws `WalletInitializationException`. Such a key used to fail later, when the first
   address was derived.
 - **Breaking for a custom `WalletStorage`: `TransactionStorage` has a new method,
-  `revertConfirmation(txId)`.** It must set the status to `RELAYED` and clear the block
-  height and the timestamp. The sync calls it when a chain reorg removed the block of a
-  transaction (see Fixed).
+  `revertConfirmation(txId)`.** It must set the status to `RELAYED`, clear the block height
+  and the timestamp, and set `lostBlock`, a new property of `WalletTransaction` that the
+  storage must keep. The sync calls it when a chain reorg removed the block of a transaction
+  (see Fixed). The hash of the stored `BlockInfo` can now be empty: the last sync then used
+  an explorer whose chain ended below that block.
 - A poll now asks for `/blocks/tip/hash`, and for `/blocks` only when the hash changed. A
   `SyncConfig.CustomApi` server must serve it, as Esplora and mempool.space do. It should
   serve `/block-height/{height}` too: without it, a sync after more than 10 blocks reads the
@@ -79,8 +81,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - A pending transaction now becomes `INVALID` when the network has another transaction that
   spends one of its coins, such as a later `send` after one that never arrived. It then no
   longer reserves its coins. A relayed transaction becomes `INVALID` when the other one is in
-  a block. If a full sync finds the transaction on the network after all, it becomes `RELAYED`
-  or `CONFIRMED`.
+  a block. An unconfirmed transaction that spends an output of an invalid one becomes `INVALID`
+  too, and the outputs of an invalid one leave the balance. If a full sync finds the
+  transaction on the network after all, it becomes `RELAYED` or `CONFIRMED`.
 - `send`, `broadcastSigned`, the two create calls and `clearData()` now wait for each other, so
   `clearData()` can take as long as a broadcast that is running.
 - `send` and `broadcastSigned` now succeed when the explorer answers that the network has
@@ -111,7 +114,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   no longer knows it, with no height or timestamp, and `TransactionStatusChanged` is emitted.
   One that moved to another block gets its new height. It used to stay `CONFIRMED` at the old
   height for good. A lower tip is not taken for a reorg, because one server of an explorer can
-  lag behind another. A deeper reorg is not fully repaired: that needs `clearData()` and `start()`.
+  lag behind another: the stored tip stays, and the recent transactions are checked once the
+  explorer reaches it. An answer from a server that is still on the old chain is not stored, and
+  a failed request alone reverts nothing without a reorg. A deeper reorg is not fully
+  repaired: that needs `clearData()` and `start()`.
 - A `BitcoinKit.send` that the network did not take no longer removes the coins from the
   balance or leaves a pending transaction. A retry can use the same coins. This covers a
   rejection by the explorer's node, an explorer that did not handle the request (a 307, 308,
