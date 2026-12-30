@@ -51,6 +51,9 @@ interface PublicKeyStorage {
      * Persist the per-address sync state used by the delta-fetch algorithm.
      * @param chainTxCount confirmed tx count, or -1 while a full sync has not read
      * the address. Store it as it is: a restart needs it to report the gap.
+     * @param mempoolTxCount mempool tx count, or -1 when the next full sync must read the
+     * coins of the address again. Store it as it is: without it, the coins of a send that
+     * never reached the network stay out of the balance.
      * @param chainTipTxid newest confirmed txid seen for this address; null
      * means no chain history (cold start, post-eviction, or no activity).
      */

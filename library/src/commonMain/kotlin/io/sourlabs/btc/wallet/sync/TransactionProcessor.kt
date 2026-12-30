@@ -14,6 +14,7 @@ import io.sourlabs.btc.wallet.keys.PublicKeyManager
 import io.sourlabs.btc.wallet.models.*
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidateConflicts
 
 /**
  * Processes transactions and UTXOs from the API and updates storage.
@@ -25,7 +26,8 @@ class TransactionProcessor(
     private val addressConverter: AddressConverter
 ) {
     /**
-     * Process transactions for an address and update storage.
+     * Process transactions for an address and update storage. A pending transaction that
+     * conflicts with one of them becomes [TransactionStatus.INVALID].
      * @return list of new or updated transactions
      */
     suspend fun processTransactions(
@@ -42,12 +44,23 @@ class TransactionProcessor(
                 processedTxs.add(walletTx)
             }
         }
+        transactionStorage.invalidateConflicts(
+            knownTxIds = transactions.map { it.txid }.toSet(),
+            spentCoins = transactions.flatMap { it.vin }
+                .map { UnspentOutput.idOf(buildOutPoint(it.txid, it.vout)) }
+                .toSet()
+        )
 
         return processedTxs
     }
 
     /**
      * Process UTXOs for an address and update storage.
+     *
+     * A listed coin that is not stored stays out while a [TransactionStatus.PENDING] transaction
+     * of the wallet spends it: the explorer does not know that spend yet. Once the explorer shows
+     * the transaction, it is no longer pending, and the explorer's list counts. A listed coin
+     * that is stored but locked, as after a send whose outcome is not clear, is freed.
      * @return list of new UTXOs
      */
     suspend fun processUtxos(
@@ -61,6 +74,8 @@ class TransactionProcessor(
         // Get current UTXOs for this address to detect spent ones
         val existingUtxos = utxoStorage.getUtxosForKey(publicKeyPath)
         val newUtxoIds = utxos.map { "${it.txid}:${it.vout}" }.toSet()
+        val notStored = newUtxoIds - existingUtxos.map { it.id }.toSet()
+        val reserved = if (notStored.isEmpty()) emptySet() else notStored intersect pendingSpends()
 
         // Remove spent UTXOs
         for (existing in existingUtxos) {
@@ -72,6 +87,7 @@ class TransactionProcessor(
         // Add/update UTXOs. Confirmation counts aren't stored — they're computed
         // on read from the current chain tip via UnspentOutput.confirmations().
         for (apiUtxo in utxos) {
+            if ("${apiUtxo.txid}:${apiUtxo.vout}" in reserved) continue
             val scriptPubKey = addressConverter.addressToScriptPubKey(address)
                 ?: continue
 
@@ -93,6 +109,13 @@ class TransactionProcessor(
         return processedUtxos
     }
 
+    /** The ids of the coins that the wallet's pending transactions spend. */
+    private suspend fun pendingSpends(): Set<String> =
+        transactionStorage.getTransactionsByStatus(TransactionStatus.PENDING)
+            .flatMap { it.transaction.txIn }
+            .map { UnspentOutput.idOf(it.outPoint) }
+            .toSet()
+
     /**
      * Process a single transaction and determine wallet impact.
      */
@@ -110,6 +133,8 @@ class TransactionProcessor(
                     apiTx.status.blockHeight ?: 0,
                     apiTx.status.blockTime ?: 0
                 )
+            } else if (existing.status == TransactionStatus.PENDING || existing.status == TransactionStatus.INVALID) {
+                transactionStorage.updateStatus(apiTx.txid, TransactionStatus.RELAYED)
             }
             return null // Already processed
         }

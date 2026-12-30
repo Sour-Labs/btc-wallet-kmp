@@ -29,8 +29,8 @@ private val log = Logger.withTag("BlockchainExplorerApi")
  *
  * `isRetriable` defaults to "anything except [ClientRequestException]" — 4xx
  * responses indicate a request the server actively rejected, which a retry
- * won't fix. `CancellationException` is always rethrown so coroutine cancel
- * still works while a retry is in-flight.
+ * won't fix. That includes a 4xx of the token endpoint. `CancellationException`
+ * is always rethrown so coroutine cancel still works while a retry is in-flight.
  *
  * Intended for idempotent GETs only. `POST /tx` must remain caller-idempotent
  * so the user (or upstream code) decides what to do when a broadcast looks
@@ -43,7 +43,9 @@ internal suspend fun <T> withRetry(
     initialDelayMs: Long = 250,
     multiplier: Double = 3.0,
     jitterFraction: Double = 0.3,
-    isRetriable: (Throwable) -> Boolean = { it !is ClientRequestException },
+    isRetriable: (Throwable) -> Boolean = {
+        it !is ClientRequestException && (it as? TokenRequestException)?.cause !is ClientRequestException
+    },
     block: suspend () -> T,
 ): T {
     require(maxAttempts > 0) { "maxAttempts must be positive" }
@@ -114,8 +116,8 @@ open class BlockchainExplorerApi internal constructor(
         if (auth != null) {
             install(Auth) {
                 bearer {
-                    loadTokens { fetchToken(auth) }
-                    refreshTokens { fetchToken(auth) }
+                    loadTokens { fetchTokenOrThrow(auth) }
+                    refreshTokens { fetchTokenOrThrow(auth) }
                     sendWithoutRequest { true }
                 }
             }
@@ -126,6 +128,15 @@ open class BlockchainExplorerApi internal constructor(
         // then passed as a hash into /block/{hash}, producing a confusing
         // deserialization failure downstream.
         expectSuccess = true
+    }
+
+    /** [fetchToken], with a failure that can't be taken for one of the request that needs the token. */
+    private suspend fun fetchTokenOrThrow(auth: SyncConfig.BlockStream.Auth): BearerTokens = try {
+        fetchToken(auth)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw TokenRequestException(e)
     }
 
     private suspend fun fetchToken(auth: SyncConfig.BlockStream.Auth): BearerTokens {

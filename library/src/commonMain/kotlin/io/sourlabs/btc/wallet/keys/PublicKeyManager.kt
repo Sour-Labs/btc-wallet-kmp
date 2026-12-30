@@ -1,8 +1,22 @@
 package io.sourlabs.btc.wallet.keys
 
+import co.touchlab.kermit.Logger
 import io.sourlabs.btc.wallet.models.UnspentOutput
 import io.sourlabs.btc.wallet.models.WalletPublicKey
 import io.sourlabs.btc.wallet.storage.PublicKeyStorage
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.cancellation.CancellationException
+
+private val log = Logger.withTag("PublicKeyManager")
+
+// Stored as a key's lastSyncedChainTxCount while its address is not read at the stored
+// tip. No real count equals it, so the next full sync always reads that address in full.
+internal const val UNREAD_TX_COUNT = -1
+
+// Stored as a key's lastSyncedMempoolTxCount to make the next full sync read the coins of
+// its address again, even if its counts did not change. No real count equals it.
+private const val REREAD_TX_COUNT = -1
 
 /**
  * Manages the pool of public keys for the wallet with gap limit support.
@@ -123,6 +137,62 @@ class PublicKeyManager(
         chainTipTxid: String?
     ) {
         storage.updateSyncState(path, chainTxCount, mempoolTxCount, chainTipTxid)
+    }
+
+    // Held while the coins and the sync state of a key change together, so that a sync and
+    // a spend can't overwrite each other's half.
+    private val coinsMutex = Mutex()
+
+    // How often a spend changed the coins of a path, since this object was created.
+    private val spendCounts = mutableMapOf<String, Int>()
+
+    /** Grows each time that a spend changes the coins of [path]; see [storeUnlessSpent]. */
+    internal suspend fun spendCount(path: String): Int = coinsMutex.withLock { spendCounts[path] ?: 0 }
+
+    /**
+     * [store] what a sync read about the address of [path], unless a spend changed its coins
+     * since the sync got [spendCount]: the read can then be from before the spend.
+     * @return whether it was stored
+     */
+    internal suspend fun storeUnlessSpent(path: String, spendCount: Int, store: suspend () -> Unit): Boolean =
+        coinsMutex.withLock {
+            val unchanged = (spendCounts[path] ?: 0) == spendCount
+            if (unchanged) store()
+            unchanged
+        }
+
+    /**
+     * [change] the stored coins of [keys] for a spend. With [reread], the next full sync
+     * reads those coins again even if the explorer reports no new activity, which frees the
+     * locked coins of a transaction that never arrived. Only that read removes the mark.
+     */
+    internal suspend fun changeCoins(keys: List<WalletPublicKey>, reread: Boolean, change: suspend () -> Unit) =
+        coinsMutex.withLock {
+            for (key in keys.distinctBy { it.path }) {
+                spendCounts[key.path] = (spendCounts[key.path] ?: 0) + 1
+                if (reread) updateCounts(key.path) { it.lastSyncedChainTxCount to REREAD_TX_COUNT }
+            }
+            change()
+        }
+
+    /** Record that the address of [path] is not read at the stored tip. */
+    internal suspend fun markUnread(path: String) = coinsMutex.withLock {
+        updateCounts(path) { UNREAD_TX_COUNT to it.lastSyncedMempoolTxCount }
+    }
+
+    /** Store new chain and mempool counts for [path]. The caller holds [coinsMutex]. */
+    private suspend fun updateCounts(path: String, counts: (stored: WalletPublicKey) -> Pair<Int, Int>) {
+        try {
+            val stored = storage.findByPath(path) ?: return
+            val (chain, mempool) = counts(stored)
+            storage.updateSyncState(path, chain, mempool, stored.lastSyncedChainTipTxid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A custom storage may refuse a negative count. That must stop neither a sync,
+            // which counts its failures itself, nor the record of a spend.
+            log.w(e) { "Could not mark $path for the next full sync" }
+        }
     }
 
     /**

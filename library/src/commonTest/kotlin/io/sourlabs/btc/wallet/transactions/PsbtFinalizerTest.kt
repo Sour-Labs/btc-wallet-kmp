@@ -20,6 +20,7 @@ import io.sourlabs.btc.wallet.api.PsbtException
 import io.sourlabs.btc.wallet.models.Purpose
 import io.sourlabs.btc.wallet.models.TransactionStatus
 import io.sourlabs.btc.wallet.models.TransactionType
+import io.sourlabs.btc.wallet.sync.NoExplorerClientException
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
@@ -198,7 +199,7 @@ class PsbtFinalizerTest {
     fun recordFailureAfterBroadcastStillReportsTheBroadcast() = runTest {
         val (wallet, draft) = builtPsbt()
         val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
-        wallet.recordFailure = IllegalStateException("disk full")
+        wallet.onBroadcast = { wallet.recordFailure = IllegalStateException("disk full") }
 
         assertEquals(signed.txId, wallet.finalizer.broadcast(signed).getOrThrow())
         assertEquals(1, wallet.broadcasts.size)
@@ -225,13 +226,61 @@ class PsbtFinalizerTest {
     fun failedBroadcastRecordsNothing() = runTest {
         val (wallet, draft) = builtPsbt()
         val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
-        wallet.broadcastFailure = IllegalStateException("rejected")
+        wallet.broadcastFailure = NoExplorerClientException()
 
         assertTrue(wallet.finalizer.broadcast(signed).isFailure)
 
         assertEquals(2, wallet.storage.unspentOutputStorage.getAllUtxos().size)
         assertTrue(wallet.storage.transactionStorage.getTransactions().isEmpty())
         assertTrue(wallet.publicKeyManager.getInternalPublicKeys().none { it.isUsed })
+    }
+
+    @Test
+    fun unclearBroadcastRecordsTheSpend() = runTest {
+        val (wallet, draft) = builtPsbt()
+        val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
+        wallet.broadcastFailure = IllegalStateException("connection reset")
+
+        assertTrue(wallet.finalizer.broadcast(signed).isFailure)
+
+        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().none { it.isSpendable })
+        assertEquals(TransactionStatus.PENDING, wallet.storage.transactionStorage.getTransaction(signed.txId)?.status)
+        assertTrue(wallet.publicKeyManager.findByPath(wallet.firstChangeKey().path)!!.isUsed)
+
+        // A second try that is rejected does not remove what the first one left.
+        wallet.broadcastFailure = NoExplorerClientException()
+        assertTrue(wallet.finalizer.broadcast(signed).isFailure)
+        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().none { it.isSpendable })
+        assertTrue(wallet.storage.transactionStorage.exists(signed.txId))
+    }
+
+    @Test
+    fun failedBroadcastKeepsWhatChangedInTheCoinsSinceTheDraft() = runTest {
+        val (wallet, draft) = builtPsbt()
+        val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
+        // While the user signed, a sync saw a new height for one coin and the app locked the other.
+        val coins = wallet.storage.unspentOutputStorage
+        val (synced, locked) = coins.getAllUtxos()
+        coins.saveUtxo(synced.copy(blockHeight = 105))
+        coins.updateSpendability(locked.id, isSpendable = false)
+        val before = coins.getAllUtxos()
+        wallet.broadcastFailure = NoExplorerClientException()
+
+        assertTrue(wallet.finalizer.broadcast(signed).isFailure)
+
+        assertEquals(before, coins.getAllUtxos())
+    }
+
+    @Test
+    fun aSpendThatCannotBeRecordedIsNotBroadcast() = runTest {
+        val (wallet, draft) = builtPsbt()
+        val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
+        wallet.recordFailure = IllegalStateException("disk full")
+
+        assertEquals("disk full", wallet.finalizer.broadcast(signed).exceptionOrNull()?.message)
+
+        assertTrue(wallet.broadcasts.isEmpty())
+        assertEquals(2, wallet.storage.unspentOutputStorage.getAllUtxos().size)
     }
 
     @Test

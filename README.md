@@ -288,7 +288,24 @@ result.onSuccess { txId ->
 }
 ```
 
+What a failed `send` leaves behind depends on its cause:
+
+- When the network did not take the transaction, nothing changes in the wallet, so you can
+  retry it. That is so when the explorer's node rejects it, when the explorer refuses the
+  request (for example with a 429), when the device is offline or can't connect, and when no
+  sync is running. If the error says `missingorspent`, the stored coins are out of date: call
+  `refresh()` before the retry.
+- After a timeout, a dropped connection or a 5xx the payment may still go through. The wallet
+  then shows it as pending and counts its coins as locked, and a retry would pay a second time
+  from other coins. If it never arrived, the next full sync frees its coins, and it becomes
+  `INVALID` once the network has a later transaction that spends one of them.
+
 ### Creating Transactions Without Broadcasting
+
+`createTransaction` and `createSweepTransaction` record the spend at once, before you
+broadcast: the coins leave the balance and the transaction shows as pending. The coins stay
+reserved for it, also when `broadcastTransaction` fails. If it never reaches the network,
+`clearData()` and `start()` bring them back.
 
 ```kotlin
 // Create a signed transaction without broadcasting
@@ -340,7 +357,7 @@ try {
     val signed = wallet.finalizeSigned(draft, signedPsbt)
     wallet.broadcastSigned(signed)
         .onSuccess { txId -> println("Transaction sent: $txId") }
-        .onFailure { error -> println("Not sent: ${error.message}") }
+        .onFailure { error -> println("Failed: ${error.message}") }
 } catch (e: PsbtException) {
     println("Refused: ${e.message}")
 }
@@ -354,6 +371,7 @@ try {
   with no key origin.
 - `broadcastSigned` needs a running sync, and so does `buildPsbt` when it must fetch a parent
   transaction. A wallet that is stopped, or was started with `SyncMode.OneShot`, has none.
+- A failed `broadcastSigned` leaves the same behind as a failed [`send`](#sending-bitcoin).
 
 ### UTXO Selection Strategies
 
@@ -390,7 +408,7 @@ val tx = wallet.getTransaction("txid...")
 tx?.let {
     println("Amount: ${it.amount} sats")
     println("Fee: ${it.fee} sats")
-    println("Status: ${it.status}")  // PENDING, RELAYED, CONFIRMED, FAILED
+    println("Status: ${it.status}")  // PENDING, RELAYED, CONFIRMED, INVALID
     println("Confirmations: ${it.confirmations(currentBlockHeight)}")
 }
 ```

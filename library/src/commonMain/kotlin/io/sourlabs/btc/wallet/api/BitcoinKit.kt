@@ -34,6 +34,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val log = Logger.withTag("BitcoinKit")
 
@@ -77,6 +79,11 @@ class BitcoinKit private constructor(
      * Wallet events stream.
      */
     val events: SharedFlow<WalletEvent> = syncManager.events
+
+    // Held from the selection of coins until the spend is recorded. In send() and
+    // broadcastSigned() that spans the broadcast, so a call in parallel can't take the same
+    // coins or change address.
+    private val spendMutex = Mutex()
 
     // Lifecycle
 
@@ -226,7 +233,16 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Create and sign a transaction.
+     * Create and sign a transaction, to broadcast with [broadcastTransaction].
+     *
+     * Unlike [send], this records the spend at once, before any broadcast: the coins
+     * it spends leave the balance, its keys are marked used, and it shows as pending in
+     * [transactions]. [broadcastTransaction] does not change that record, even when
+     * the explorer rejects the transaction. The coins stay reserved for it, also
+     * across full syncs. If it never reaches the network, they come back only with
+     * [clearData] and [start], and the pending entry stays until then.
+     *
+     * Waits for a [send] or [broadcastSigned] that is running.
      * @return the created transaction (not yet broadcast)
      */
     suspend fun createTransaction(
@@ -236,8 +252,8 @@ class BitcoinKit private constructor(
         strategy: SelectionStrategy = SelectionStrategy.AUTOMATIC,
         rbfEnabled: Boolean = true,
         subtractFeeFromAmount: Boolean = false
-    ): CreatedTransaction {
-        return transactionCreator.create(
+    ): CreatedTransaction = spendMutex.withLock {
+        transactionCreator.create(
             toAddress = toAddress,
             amount = amount,
             feeRate = feeRate,
@@ -314,21 +330,37 @@ class BitcoinKit private constructor(
     }
 
     /**
-     * Broadcast a transaction from [finalizeSigned] and, once the explorer
-     * accepts it, record the spend as [send] does: spent UTXOs removed, keys
-     * marked used, a pending entry in [transactions]. Like
-     * [broadcastTransaction], it needs a running sync.
+     * Broadcast a transaction from [finalizeSigned], and record the spend as [send]
+     * does, with the same outcomes after a failure. Like [broadcastTransaction], it
+     * needs a running sync. Waits for a [send] that is running.
      *
      * @return the transaction ID if successful
      * @throws PsbtException.OtherWallet if [signed] was finalized by a kit for another wallet
      */
-    suspend fun broadcastSigned(signed: SignedTransaction): Result<String> {
-        return psbtFinalizer.broadcast(signed)
+    suspend fun broadcastSigned(signed: SignedTransaction): Result<String> = spendMutex.withLock {
+        psbtFinalizer.broadcast(signed)
     }
 
     /**
-     * Create, sign, and broadcast a transaction.
-     * @return the transaction ID if successful
+     * Create, sign, and broadcast a transaction. Like [broadcastTransaction], it needs
+     * a running sync.
+     *
+     * The spend is recorded: spent UTXOs removed, a pending entry in [transactions] and,
+     * after the broadcast, keys marked used. What a failure leaves depends on its cause:
+     * - The network did not take the transaction: the explorer's node rejected it, the
+     *   explorer did not handle the request (a 307, 308, 401, 403, 404, 405 or 429, or no
+     *   access token), the device could not connect, or no sync is running. The wallet's
+     *   state is as it was, and a retry can use the same coins. If the rejection says
+     *   `missingorspent`, the stored coins are out of date: call [refresh] before the retry.
+     * - The outcome is not clear: a timeout, a dropped connection, a 5xx, another 3xx or 4xx,
+     *   or a cancellation during the broadcast. The payment may go through, so the pending
+     *   entry stays and the coins are [BalanceInfo.locked]. Check [transactions] before a
+     *   retry, which would pay again from other coins. If the transaction never arrived, the
+     *   next full sync frees its coins. The pending entry stays until [clearData], or becomes
+     *   [TransactionStatus.INVALID] once the network has a later transaction with those coins.
+     *
+     * @return the transaction ID if successful, also when the explorer answers that the
+     *   network has this transaction already
      */
     suspend fun send(
         toAddress: String,
@@ -342,34 +374,36 @@ class BitcoinKit private constructor(
             "send(amount=$amount sat, feeRate=$feeRate sat/vB, strategy=$strategy, " +
                 "rbf=$rbfEnabled, subtractFee=$subtractFeeFromAmount)"
         }
-        val createdTx = createTransaction(
-            toAddress = toAddress,
-            amount = amount,
-            feeRate = feeRate,
-            strategy = strategy,
-            rbfEnabled = rbfEnabled,
-            subtractFeeFromAmount = subtractFeeFromAmount
-        )
-
-        return broadcastTransaction(createdTx.rawTx.toHexString())
+        return spendMutex.withLock {
+            transactionCreator.send(
+                toAddress = toAddress,
+                amount = amount,
+                feeRate = feeRate,
+                strategy = strategy,
+                rbfEnabled = rbfEnabled,
+                subtractFeeFromAmount = subtractFeeFromAmount,
+                submit = syncManager::broadcastTransaction
+            )
+        }
     }
 
     /**
-     * Broadcast a raw transaction.
+     * Broadcast a raw transaction. Changes no wallet state, whatever the outcome.
      */
     suspend fun broadcastTransaction(rawTxHex: String): Result<String> {
         return syncManager.broadcastTransaction(rawTxHex)
     }
 
     /**
-     * Create a sweep transaction (send all funds).
+     * Create a sweep transaction (send all funds). Records the spend at once, as
+     * [createTransaction] does.
      */
     suspend fun createSweepTransaction(
         toAddress: String,
         feeRate: Long,
         rbfEnabled: Boolean = true
-    ): CreatedTransaction {
-        return transactionCreator.createSweep(toAddress, feeRate, rbfEnabled)
+    ): CreatedTransaction = spendMutex.withLock {
+        transactionCreator.createSweep(toAddress, feeRate, rbfEnabled)
     }
 
     // UTXOs
@@ -421,12 +455,8 @@ class BitcoinKit private constructor(
     suspend fun clearData() {
         log.i { "clearData()" }
         stop()
-        storage.clearAll()
-    }
-
-    private fun ByteArray.toHexString(): String = joinToString("") {
-        val hex = (it.toInt() and 0xFF).toString(16)
-        if (hex.length == 1) "0$hex" else hex
+        // A send that is still running records its spend: wait, so that is cleared too.
+        spendMutex.withLock { storage.clearAll() }
     }
 
     /**

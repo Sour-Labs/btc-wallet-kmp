@@ -5,11 +5,13 @@ import io.ktor.client.HttpClient
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
+import io.sourlabs.btc.wallet.keys.UNREAD_TX_COUNT
 import io.sourlabs.btc.wallet.models.*
 import io.sourlabs.btc.wallet.models.confirmations
 import io.sourlabs.btc.wallet.storage.BlockInfoStorage
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidateConflicts
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
@@ -36,10 +38,6 @@ internal const val MAX_GAP_PASSES = 50
 // unaffected: it still reports failure immediately after all fallback configs
 // are exhausted.
 private const val INCREMENTAL_FAILURE_TOLERANCE = 2
-
-// Stored as a key's lastSyncedChainTxCount while its address is not read at the stored
-// tip. No real count equals it, so the next full sync always reads that address in full.
-private const val UNREAD_TX_COUNT = -1
 
 private val log = Logger.withTag("SyncManager")
 
@@ -373,7 +371,7 @@ class SyncManager internal constructor(
             val currentApi = api
             if (currentApi == null) {
                 log.w { "broadcastTransaction: API not initialized" }
-                return Result.failure(Exception("API not initialized"))
+                return Result.failure(NoExplorerClientException())
             }
             log.i { "Broadcasting transaction (${rawTxHex.length / 2} bytes)" }
             val txId = currentApi.broadcastTransaction(rawTxHex)
@@ -549,22 +547,7 @@ class SyncManager internal constructor(
     }
 
     /** Record that the address of [key] is not read at the stored tip. */
-    private suspend fun markUnread(key: WalletPublicKey) {
-        try {
-            publicKeyManager.recordSyncState(
-                path = key.path,
-                chainTxCount = UNREAD_TX_COUNT,
-                mempoolTxCount = key.lastSyncedMempoolTxCount,
-                chainTipTxid = key.lastSyncedChainTipTxid
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A custom storage may refuse a negative count. That must not stop the
-            // sync: addressErrors still has the failures of this run.
-            log.w(e) { "Could not mark ${key.path} as unread" }
-        }
-    }
+    private suspend fun markUnread(key: WalletPublicKey) = publicKeyManager.markUnread(key.path)
 
     /** Set and emit [SyncState.Synced], and return it. */
     private suspend fun setSynced(): SyncState.Synced {
@@ -640,6 +623,9 @@ class SyncManager internal constructor(
      * On a fresh wallet [WalletPublicKey.lastSyncedChainTipTxid] is null and
      * the pagination naturally walks the full history; on the steady state of
      * an unchanged address the cost is exactly 1 call.
+     *
+     * When the wallet spends from the address during the read, what was read may be
+     * from before the spend. It is then dropped, and the address is read again.
      */
     private suspend fun syncAddress(
         currentApi: BlockchainExplorerApi,
@@ -648,10 +634,27 @@ class SyncManager internal constructor(
         addressInfo: AddressResponse,
         blockHeight: Int
     ) {
+        var current = addressInfo
+        while (!readAndStoreAddress(currentApi, key, address, current, blockHeight)) {
+            log.d { "syncAddress $address: the wallet spent from it during the read, reading it again" }
+            current = currentApi.getAddress(address)
+        }
+    }
+
+    /** One try of [syncAddress]. False when a spend overtook it: then nothing is stored. */
+    private suspend fun readAndStoreAddress(
+        currentApi: BlockchainExplorerApi,
+        key: WalletPublicKey,
+        address: String,
+        addressInfo: AddressResponse,
+        blockHeight: Int
+    ): Boolean {
+        val spends = publicKeyManager.spendCount(key.path)
         val curChain = addressInfo.chainStats.txCount
         val curMempool = addressInfo.mempoolStats.txCount
         val prevChain = key.lastSyncedChainTxCount
-        val prevMempool = key.lastSyncedMempoolTxCount
+        // From storage: since the sync read its keys, a spend can have marked this one to be read again.
+        val prevMempool = (publicKeyManager.findByPath(key.path) ?: key).lastSyncedMempoolTxCount
         val prevTip = key.lastSyncedChainTipTxid
 
         val chainChanged = curChain != prevChain
@@ -668,8 +671,9 @@ class SyncManager internal constructor(
         if (!chainChanged && !mempoolChanged && curMempool == 0 && !hasStaleUtxos) {
             log.d { "syncAddress $address: unchanged (chain=$curChain, mempool=$curMempool), fast path" }
             // Storage can hold UNREAD_TX_COUNT for this key since the sync started.
-            publicKeyManager.recordSyncState(key.path, curChain, curMempool, prevTip)
-            return
+            return publicKeyManager.storeUnlessSpent(key.path, spends) {
+                publicKeyManager.recordSyncState(key.path, curChain, curMempool, prevTip)
+            }
         }
         log.d {
             "syncAddress $address: chainChanged=$chainChanged (${prevChain}→${curChain}), " +
@@ -727,29 +731,32 @@ class SyncManager internal constructor(
         } else {
             emptyList()
         }
-        processor.processUtxos(address, utxos, key.path, key.scriptType)
 
-        val allNewTxs = newConfirmed + mempoolTxs
-        if (allNewTxs.isNotEmpty()) {
-            log.d {
-                "syncAddress $address: processing ${allNewTxs.size} txs " +
-                    "(${newConfirmed.size} confirmed + ${mempoolTxs.size} mempool)"
-            }
-            val processedTxs = processor.processTransactions(address, allNewTxs, blockHeight)
-            for (tx in processedTxs) {
-                if (tx.type == TransactionType.INCOMING) {
-                    log.i { "Incoming tx: txId=${tx.txId} amount=${tx.amount} sat at $address" }
-                    _events.emit(WalletEvent.TransactionReceived(tx))
+        return publicKeyManager.storeUnlessSpent(key.path, spends) {
+            processor.processUtxos(address, utxos, key.path, key.scriptType)
+
+            val allNewTxs = newConfirmed + mempoolTxs
+            if (allNewTxs.isNotEmpty()) {
+                log.d {
+                    "syncAddress $address: processing ${allNewTxs.size} txs " +
+                        "(${newConfirmed.size} confirmed + ${mempoolTxs.size} mempool)"
+                }
+                val processedTxs = processor.processTransactions(address, allNewTxs, blockHeight)
+                for (tx in processedTxs) {
+                    if (tx.type == TransactionType.INCOMING) {
+                        log.i { "Incoming tx: txId=${tx.txId} amount=${tx.amount} sat at $address" }
+                        _events.emit(WalletEvent.TransactionReceived(tx))
+                    }
                 }
             }
-        }
 
-        publicKeyManager.recordSyncState(
-            path = key.path,
-            chainTxCount = curChain,
-            mempoolTxCount = curMempool,
-            chainTipTxid = newTip
-        )
+            publicKeyManager.recordSyncState(
+                path = key.path,
+                chainTxCount = curChain,
+                mempoolTxCount = curMempool,
+                chainTipTxid = newTip
+            )
+        }
     }
 
     /** Run one poll. The caller holds [syncMutex]. */
@@ -839,6 +846,19 @@ class SyncManager internal constructor(
                             tx.status,
                             TransactionStatus.CONFIRMED
                         )
+                    )
+                } else if (tx.status == TransactionStatus.PENDING) {
+                    // The explorer knows it, so from now on its list of coins counts.
+                    transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED)
+                    _events.emit(
+                        WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
+                    )
+                }
+
+                val spentCoins = tx.transaction.txIn.map { UnspentOutput.idOf(it.outPoint) }.toSet()
+                for (txId in transactionStorage.invalidateConflicts(setOf(tx.txId), spentCoins)) {
+                    _events.emit(
+                        WalletEvent.TransactionStatusChanged(txId, TransactionStatus.PENDING, TransactionStatus.INVALID)
                     )
                 }
             } catch (e: Exception) {
