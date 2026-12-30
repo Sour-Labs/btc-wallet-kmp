@@ -61,7 +61,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      # Compile and link the Linux x64 test binary without executing it.
+      # Link the Linux x64 test binary with Gradle, then run it directly
+      # instead of through `linuxX64Test`.
       #
       # Gradle's Kotlin/Native test result aggregator reliably fails on Linux
       # for this project's test suite with one of:
@@ -71,11 +72,11 @@ jobs:
       # (RetryTest, the scanner failure tests) seem to trigger it. No retry/
       # clean strategy made the issue go away.
       #
-      # iOS simulator runs the same Kotlin/Native runtime against the same
-      # commonTest sources on every CI run and passes consistently, so the
-      # Kotlin/Native code path is exercised. This step keeps Linux as a
-      # smoke test that the target still compiles and links — enough to
-      # catch real Native-only build breakage. Revisit running the binary
-      # once the Gradle aggregator bug is addressed upstream.
+      # The binary prints its own results and exits non-zero when a test
+      # fails, so the job needs no aggregator. This is the only run of the
+      # linuxMain code, such as the /dev/urandom read behind key generation.
       - name: Compile and link Linux x64 tests
         run: ./gradlew compileTestKotlinLinuxX64 linkDebugTestLinuxX64
+
+      - name: Run Linux x64 tests
+        run: ./library/build/bin/linuxX64/debugTest/test.kexe
