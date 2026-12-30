@@ -35,6 +35,22 @@ For security issues, **do not** open a public issue — see [SECURITY.md](SECURI
 CI runs `jvmTest`, `testAndroidHostTest`, `iosSimulatorArm64Test`, and
 `linuxX64Test` on every PR. All four must pass before a PR can merge.
 
+### Public API Check
+
+CI also runs `./gradlew checkLegacyAbi`, which fails when the public API differs
+from the dump in `library/api/jvm/library.api`. If you meant to change the API,
+run `./gradlew updateLegacyAbi` and commit the new dump with your change. A
+removed or changed line in the dump breaks existing users: call it out in
+`CHANGELOG.md`.
+
+The dump holds JVM signatures, so the check does not see a change of only a type's
+nullability (`String` to `String?`) or type argument (`List<Int>` to `List<Long>`).
+Look for those in review.
+
+The check also leaves out `PsbtException.KeyOriginMismatch` and
+`PsbtException.MissingKeyOrigin`, because the secret scan takes their lines in the
+dump for API keys. Review a change to either class by hand.
+
 ## Pull Request Workflow
 
 1. **Open an issue first** for non-trivial changes (new features, API changes,

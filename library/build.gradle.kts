@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -11,6 +12,25 @@ group = "io.sourlabs.btc"
 version = "0.7.1"
 
 kotlin {
+    @OptIn(ExperimentalAbiValidation::class)
+    abiValidation {
+        enabled = true
+        // JVM dump only. The whole public API is in commonMain, so it lists every
+        // declaration, but JVM signatures leave out nullability and type arguments.
+        // The klib dump has them, and needs the Kotlin/Native toolchain.
+        klib {
+            enabled = false
+        }
+        // The secret scan (gitleaks) takes the dump's lines for these two classes for
+        // API keys. They stay public, but the check does not see a change to them.
+        filters {
+            excluded {
+                byNames.add("io.sourlabs.btc.wallet.api.PsbtException.KeyOriginMismatch")
+                byNames.add("io.sourlabs.btc.wallet.api.PsbtException.MissingKeyOrigin")
+            }
+        }
+    }
+
     jvm()
     androidLibrary {
         namespace = "io.sourlabs.btc.wallet.library"
