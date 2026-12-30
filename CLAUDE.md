@@ -137,4 +137,5 @@ When verifying features as part of a pipeline:
 - To test `BitcoinKit` itself with no network, point `SyncConfig.CustomApi` at a JDK `HttpServer` in `jvmTest`, as `BitcoinKitSendTest` does.
 - `advanceTimeBy` can return before a poll ends, because `MockEngine` answers on its own dispatcher. Hold each poll at its first request (`/blocks/tip/hash`) instead, as `onePoll` in `SyncManagerReorgTest` does.
 - No check compiles the Kotlin examples in `README.md`. When you change one, paste it into a temporary `jvmTest` and run it.
+- On Linux, `linuxX64Test` can fail while every test passes, because Gradle fails to collect the results. Run `linkDebugTestLinuxX64`, then `library/build/bin/linuxX64/debugTest/test.kexe`, as CI does. It takes `--ktest_filter=<pattern>`.
 - The change output is at a random position, so two builds of the same send can have different txids. A test must find an output by its script, and use a send without change when it needs the same transaction twice.
