@@ -488,7 +488,8 @@ class TransactionCreator(
                 // If unclear, locks again: a sync can have freed the coins during the broadcast.
                 recordSpend(spend, isUnclear = !isBroadcast)
                 if (isBroadcast) {
-                    transactionStorage.invalidateConflicts(setOf(spend.txId), spend.utxos.map { it.id }.toSet())
+                    val coins = spend.utxos.map { it.id }.toSet()
+                    transactionStorage.invalidateConflicts(setOf(spend.txId), coins, inBlock = false)
                 }
             } catch (e: Exception) {
                 log.e(e) { "Could not record ${spend.txId} after its broadcast" }

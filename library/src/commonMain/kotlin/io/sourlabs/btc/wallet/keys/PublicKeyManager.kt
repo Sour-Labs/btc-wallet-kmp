@@ -162,9 +162,9 @@ class PublicKeyManager(
         }
 
     /**
-     * [change] the stored coins of [keys] for a spend. With [reread], the next full sync
-     * reads those coins again even if the explorer reports no new activity, which frees the
-     * locked coins of a transaction that never arrived. Only that read removes the mark.
+     * [change] the stored coins of [keys], for a spend or a correction. With [reread], the next
+     * full sync reads those coins again even if the explorer reports no new activity, which frees
+     * the locked coins of a transaction that never arrived. Only that read removes the mark.
      */
     internal suspend fun changeCoins(keys: List<WalletPublicKey>, reread: Boolean, change: suspend () -> Unit) =
         coinsMutex.withLock {
@@ -175,17 +175,24 @@ class PublicKeyManager(
             change()
         }
 
-    /** Record that the address of [path] is not read at the stored tip. */
-    internal suspend fun markUnread(path: String) = coinsMutex.withLock {
-        updateCounts(path) { UNREAD_TX_COUNT to it.lastSyncedMempoolTxCount }
+    /**
+     * Record that the address of [path] is not read at the stored tip. With [forgetTxs], the
+     * next sync reads its whole history, not only what is newer than the last sync.
+     */
+    internal suspend fun markUnread(path: String, forgetTxs: Boolean = false) = coinsMutex.withLock {
+        updateCounts(path, forgetTxs) { UNREAD_TX_COUNT to it.lastSyncedMempoolTxCount }
     }
 
     /** Store new chain and mempool counts for [path]. The caller holds [coinsMutex]. */
-    private suspend fun updateCounts(path: String, counts: (stored: WalletPublicKey) -> Pair<Int, Int>) {
+    private suspend fun updateCounts(
+        path: String,
+        forgetTxs: Boolean = false,
+        counts: (stored: WalletPublicKey) -> Pair<Int, Int>
+    ) {
         try {
             val stored = storage.findByPath(path) ?: return
             val (chain, mempool) = counts(stored)
-            storage.updateSyncState(path, chain, mempool, stored.lastSyncedChainTipTxid)
+            storage.updateSyncState(path, chain, mempool, stored.lastSyncedChainTipTxid.takeUnless { forgetTxs })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
