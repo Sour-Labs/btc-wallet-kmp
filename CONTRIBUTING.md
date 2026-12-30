@@ -46,14 +46,16 @@ merge `main` and update the dump again.
 Read the dump's diff, and call out in `CHANGELOG.md` each change that breaks users:
 
 - A removed or changed line usually does. The exception is a constructor line that
-  ends in `DefaultConstructorMarker` and belongs to a `private constructor`, such as
-  the ones of `BitcoinKit` and `HDWalletManager`: no user can call it.
+  ends in `DefaultConstructorMarker` when no user can call that constructor: it is a
+  `private constructor`, as in `BitcoinKit` and `HDWalletManager`, or the constructor
+  of a sealed class itself, as in `PsbtException` and `DescriptorException`. The
+  subclasses of a sealed class can have public constructors, which users do call.
 - An added line can too. A new abstract method on a public interface, such as
   `TransactionStorage`, breaks every class that implements it. A new enum entry or
   sealed subclass breaks a caller's exhaustive `when`.
 
-The dump holds JVM signatures, so the check passes when only one of these changes.
-Look for them in review:
+The dump holds JVM signatures, not Kotlin ones, so the check passes when only one of
+these changes. Look for them in review. The list has the likely cases, not all:
 
 - The return type of a `suspend fun`, which is most of `BitcoinKit` and the storage
   interfaces. The dump shows `Object` for all of them.
@@ -61,6 +63,12 @@ Look for them in review:
   `amount` and `feeRate`. A rename breaks callers that use named arguments. A swap
   makes positional callers send the wrong value.
 - Nullability (`String` to `String?`) or a type argument (`List<Int>` to `List<Long>`).
+- A property turned into its getter function, or back: `val purpose` and
+  `fun getPurpose()` have the same dump line, but callers of `.purpose` stop compiling.
+- `sealed` on an interface, such as `SyncMode`. Without it, a caller's exhaustive
+  `when` stops compiling. With it added, users can no longer implement the interface.
+- The value of a `const val`, such as `SyncConfig.MempoolSpace.DEFAULT_MAINNET_URL`.
+  Callers keep the old value until they compile again.
 - A public declaration in `androidMain`, `iosMain` or `linuxMain`. There is none
   today: keep the public API in `commonMain`.
 - `PsbtException.KeyOriginMismatch` and `PsbtException.MissingKeyOrigin`, which the
