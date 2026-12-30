@@ -18,6 +18,7 @@ import io.sourlabs.btc.wallet.models.WalletPublicKey
 import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidateConflicts
 import io.sourlabs.btc.wallet.sync.provesNotBroadcast
 import io.sourlabs.btc.wallet.sync.saysAlreadyBroadcast
 import io.sourlabs.btc.wallet.utxo.SelectionResult
@@ -281,7 +282,8 @@ class TransactionCreator(
      * and the cost of getting that wrong is silently marking the wrong key used.
      *
      * If the transaction never reaches the network, the `PENDING` entry stays dangling
-     * until explicitly cleared. That is the documented trade-off for keeping
+     * until explicitly cleared, or turns `INVALID` once the network has a transaction that
+     * conflicts with it. That is the documented trade-off for keeping
      * `createTransaction()` side-effecting; see PR-02 of the OSS readiness audit for the
      * rationale.
      *
@@ -312,10 +314,15 @@ class TransactionCreator(
         }
     }
 
-    /** An entry that a poll or an earlier try stored for this transaction stands. */
+    /**
+     * An entry that a poll or an earlier try stored for this transaction stands, but one that
+     * a conflicting transaction made invalid is pending again.
+     */
     private suspend fun savePendingEntry(spend: Spend) {
-        if (!transactionStorage.exists(spend.txId)) {
-            transactionStorage.saveTransaction(pendingTransaction(spend))
+        when (transactionStorage.getTransaction(spend.txId)?.status) {
+            null -> transactionStorage.saveTransaction(pendingTransaction(spend))
+            TransactionStatus.INVALID -> transactionStorage.updateStatus(spend.txId, TransactionStatus.PENDING)
+            else -> Unit
         }
     }
 
@@ -440,15 +447,20 @@ class TransactionCreator(
         // broadcast whose outcome is not clear.
         currentCoroutineContext().ensureActive()
         // Undo only what this call changes: an earlier try can have left an entry.
-        var isNew = false
+        var undoEntry: suspend () -> Unit = {}
         var free = emptyList<String>()
         try {
-            isNew = !transactionStorage.exists(spend.txId)
+            when (transactionStorage.getTransaction(spend.txId)?.status) {
+                null -> undoEntry = { transactionStorage.deleteTransaction(spend.txId) }
+                TransactionStatus.INVALID ->
+                    undoEntry = { transactionStorage.updateStatus(spend.txId, TransactionStatus.INVALID) }
+                else -> Unit
+            }
             free = spend.utxos.map { it.id }.filter { unspentOutputStorage.getUtxo(it)?.isSpendable == true }
             withContext(NonCancellable) { lockCoins(spend) }
             currentCoroutineContext().ensureActive()
         } catch (e: Exception) {
-            undoLock(spend, free, isNew)
+            undoLock(spend, free, undoEntry)
             currentCoroutineContext().ensureActive()
             // Not sent: a payment that can't be recorded could be paid twice.
             return Result.failure(e)
@@ -457,7 +469,7 @@ class TransactionCreator(
         val result = submit(ByteVector(Transaction.write(spend.transaction)).toHex())
         val failure = result.exceptionOrNull()
         if (failure?.provesNotBroadcast() == true) {
-            undoLock(spend, free, isNew)
+            undoLock(spend, free, undoEntry)
             return result
         }
 
@@ -468,6 +480,9 @@ class TransactionCreator(
             try {
                 // If unclear, locks again: a sync can have freed the coins during the broadcast.
                 recordSpend(spend, isUnclear = !isBroadcast)
+                if (isBroadcast) {
+                    transactionStorage.invalidateConflicts(setOf(spend.txId), spend.utxos.map { it.id }.toSet())
+                }
             } catch (e: Exception) {
                 log.e(e) { "Could not record ${spend.txId} after its broadcast" }
             }
@@ -476,11 +491,11 @@ class TransactionCreator(
     }
 
     /**
-     * Undo [lockCoins] for the coins that were [free] before it, and remove the pending entry if
-     * it [isNew]. The addresses stay marked for the next full sync: it frees the coins if this
-     * fails, and removes those that the explorer no longer lists.
+     * Undo [lockCoins] for the coins that were [free] before it, and its change to the
+     * transaction's entry with [undoEntry]. The addresses stay marked for the next full sync:
+     * it frees the coins if this fails, and removes those that the explorer no longer lists.
      */
-    private suspend fun undoLock(spend: Spend, free: List<String>, isNew: Boolean) =
+    private suspend fun undoLock(spend: Spend, free: List<String>, undoEntry: suspend () -> Unit) =
         withContext(NonCancellable) {
             try {
                 publicKeyManager.changeCoins(spend.inputKeys, reread = true) {
@@ -490,9 +505,9 @@ class TransactionCreator(
                 log.e(e) { "Could not unlock the coins of ${spend.txId}, which was not broadcast" }
             }
             try {
-                if (isNew) transactionStorage.deleteTransaction(spend.txId)
+                undoEntry()
             } catch (e: Exception) {
-                log.e(e) { "Could not remove the entry of ${spend.txId}, which was not broadcast" }
+                log.e(e) { "Could not undo the entry of ${spend.txId}, which was not broadcast" }
             }
         }
 

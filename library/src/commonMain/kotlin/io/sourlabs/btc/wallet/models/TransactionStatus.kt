@@ -25,7 +25,8 @@ enum class TransactionStatus {
     FAILED,
 
     /**
-     * Transaction was invalidated (double-spent or rejected).
+     * Transaction was pending when the network got another one that spends the same coins.
+     * It becomes [RELAYED] or [CONFIRMED] if a full sync finds it on the network after all.
      */
     INVALID
 }

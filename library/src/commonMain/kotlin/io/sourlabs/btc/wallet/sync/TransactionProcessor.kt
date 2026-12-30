@@ -14,6 +14,7 @@ import io.sourlabs.btc.wallet.keys.PublicKeyManager
 import io.sourlabs.btc.wallet.models.*
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidateConflicts
 
 /**
  * Processes transactions and UTXOs from the API and updates storage.
@@ -25,7 +26,8 @@ class TransactionProcessor(
     private val addressConverter: AddressConverter
 ) {
     /**
-     * Process transactions for an address and update storage.
+     * Process transactions for an address and update storage. A pending transaction that
+     * conflicts with one of them becomes [TransactionStatus.INVALID].
      * @return list of new or updated transactions
      */
     suspend fun processTransactions(
@@ -42,6 +44,12 @@ class TransactionProcessor(
                 processedTxs.add(walletTx)
             }
         }
+        transactionStorage.invalidateConflicts(
+            knownTxIds = transactions.map { it.txid }.toSet(),
+            spentCoins = transactions.flatMap { it.vin }
+                .map { UnspentOutput.idOf(buildOutPoint(it.txid, it.vout)) }
+                .toSet()
+        )
 
         return processedTxs
     }
@@ -125,7 +133,7 @@ class TransactionProcessor(
                     apiTx.status.blockHeight ?: 0,
                     apiTx.status.blockTime ?: 0
                 )
-            } else if (existing.status == TransactionStatus.PENDING) {
+            } else if (existing.status == TransactionStatus.PENDING || existing.status == TransactionStatus.INVALID) {
                 transactionStorage.updateStatus(apiTx.txid, TransactionStatus.RELAYED)
             }
             return null // Already processed

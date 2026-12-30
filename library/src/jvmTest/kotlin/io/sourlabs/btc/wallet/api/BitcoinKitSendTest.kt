@@ -75,6 +75,9 @@ class BitcoinKitSendTest {
     @Volatile
     private var mempoolTxIds: List<String> = emptyList()
 
+    /** The transactions whose inputs the explorer can tell. It lists others with no inputs. */
+    private val explorerTxs = CopyOnWriteArrayList<Transaction>()
+
     /** How the explorer's login answers a request for an access token. */
     @Volatile
     private var onToken: (HttpExchange) -> Unit = {}
@@ -184,8 +187,12 @@ class BitcoinKitSendTest {
         executor.shutdownNow()
     }
 
-    private fun unconfirmed(txId: String) =
-        """{"txid":"$txId","version":2,"locktime":0,"vin":[],"vout":[],"size":1,"weight":4,"fee":1,"status":{"confirmed":false}}"""
+    private fun unconfirmed(txId: String): String {
+        val inputs = explorerTxs.find { it.txid.toString() == txId }?.txIn.orEmpty()
+            .joinToString(",", "[", "]") { """{"txid":"${it.outPoint.txid}","vout":${it.outPoint.index}}""" }
+        return """{"txid":"$txId","version":2,"locktime":0,"vin":$inputs,"vout":[],"size":1,"weight":4,"fee":1,""" +
+            """"status":{"confirmed":false}}"""
+    }
 
     private fun HttpExchange.answer(status: Int, body: String) {
         val bytes = body.encodeToByteArray()
@@ -479,6 +486,106 @@ class BitcoinKitSendTest {
         coinIsListed = true
         kit.refresh()
         assertEquals(100_000, kit.getBalance().spendable, "the network dropped the transaction")
+    }
+
+    /** Leave the pending entry of a send that never arrived, with its coin freed by a full sync. */
+    private suspend fun leaveAPendingEntry(): String {
+        startWithSyncedCoin()
+        rejectWith(504, "gateway timeout")
+        assertTrue(send().isFailure)
+        kit.refresh()
+        assertEquals(100_000, kit.getBalance().spendable)
+        onBroadcast = { exchange, tx -> exchange.answer(200, tx.txid.toString()) }
+        return posted.single().txid.toString()
+    }
+
+    /** Let the explorer know [tx], then drop it, with a full sync after each. */
+    private suspend fun relayAndDrop(tx: Transaction) {
+        explorerTxs += tx
+        mempoolTxIds = listOf(tx.txid.toString())
+        coinIsListed = false
+        kit.refresh()
+        assertEquals(TransactionStatus.RELAYED, kit.getTransaction(tx.txid.toString())?.status)
+        assertEquals(emptyList(), kit.getUnspentOutputs())
+
+        mempoolTxIds = emptyList()
+        coinIsListed = true
+        kit.refresh()
+    }
+
+    @Test
+    fun theEntryOfASendThatNeverArrivedDoesNotHoldACoinThatALaterSendSpent() = test {
+        val lost = leaveAPendingEntry()
+        // Another amount, so that it is another transaction.
+        val paid = kit.send(DESTINATION, amount = 40_000, feeRate = 1).getOrThrow()
+        assertEquals(TransactionStatus.INVALID, kit.getTransaction(lost)?.status)
+
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "the explorer lags behind")
+        relayAndDrop(posted.single { it.txid.toString() == paid })
+
+        assertEquals(100_000, kit.getBalance().spendable, "the network dropped the later send")
+    }
+
+    @Test
+    fun aFullSyncInvalidatesTheEntryThatAKnownTransactionConflictsWith() = test {
+        val lost = leaveAPendingEntry()
+        val created = kit.createTransaction(DESTINATION, amount = 40_000, feeRate = 1).transaction
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(lost)?.status, "nothing was broadcast yet")
+
+        relayAndDrop(created)
+
+        assertEquals(TransactionStatus.INVALID, kit.getTransaction(lost)?.status)
+        assertEquals(100_000, kit.getBalance().spendable)
+    }
+
+    @Test
+    fun aPollInvalidatesTheEntryThatAKnownTransactionConflictsWith() = test {
+        val lost = leaveAPendingEntry()
+        val created = kit.createTransaction(DESTINATION, amount = 40_000, feeRate = 1).transaction
+        val polling = kit(SyncConfig.CustomApi(baseUrl, pollingIntervalMs = 50))
+        val change = async(start = CoroutineStart.UNDISPATCHED) {
+            polling.events.filterIsInstance<WalletEvent.TransactionStatusChanged>().first { it.txId == lost }
+        }
+
+        explorerTxs += created
+        mempoolTxIds = listOf(created.txid.toString())
+        polling.start(SyncMode.IncrementalOnly)
+
+        assertEquals(
+            WalletEvent.TransactionStatusChanged(lost, TransactionStatus.PENDING, TransactionStatus.INVALID),
+            change.await()
+        )
+        polling.stop()
+    }
+
+    @Test
+    fun anInvalidatedTransactionThatArrivesAfterAllIsRelayed() = test {
+        val lost = leaveAPendingEntry()
+        kit.send(DESTINATION, amount = 40_000, feeRate = 1).getOrThrow()
+
+        relayAndDrop(posted.first { it.txid.toString() == lost })
+    }
+
+    @Test
+    fun aRetryOfAnInvalidatedTransactionIsPendingUnlessItIsRejected() = test {
+        val lost = leaveAPendingEntry()
+        val paid = kit.send(DESTINATION, amount = 40_000, feeRate = 1).getOrThrow()
+        relayAndDrop(posted.single { it.txid.toString() == paid })
+        // Only a change address that is free again makes the retry the same transaction.
+        val change = storage.publicKeyStorage.getKeys(isExternal = false).minBy { it.index }
+        storage.publicKeyStorage.saveKey(change.copy(isUsed = false))
+
+        rejectWith(400, """sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}""")
+        assertTrue(send().isFailure)
+        assertEquals(lost, posted.last().txid.toString())
+        assertEquals(TransactionStatus.INVALID, kit.getTransaction(lost)?.status)
+
+        onBroadcast = { exchange, tx -> exchange.answer(200, tx.txid.toString()) }
+        assertEquals(lost, send().getOrThrow())
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(lost)?.status)
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "the explorer lags behind")
     }
 
     @Test

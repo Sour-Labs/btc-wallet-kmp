@@ -11,6 +11,7 @@ import io.sourlabs.btc.wallet.models.confirmations
 import io.sourlabs.btc.wallet.storage.BlockInfoStorage
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.invalidateConflicts
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
@@ -851,6 +852,13 @@ class SyncManager internal constructor(
                     transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED)
                     _events.emit(
                         WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
+                    )
+                }
+
+                val spentCoins = tx.transaction.txIn.map { UnspentOutput.idOf(it.outPoint) }.toSet()
+                for (txId in transactionStorage.invalidateConflicts(setOf(tx.txId), spentCoins)) {
+                    _events.emit(
+                        WalletEvent.TransactionStatusChanged(txId, TransactionStatus.PENDING, TransactionStatus.INVALID)
                     )
                 }
             } catch (e: Exception) {

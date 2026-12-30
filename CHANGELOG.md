@@ -67,6 +67,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - A pending transaction now becomes `RELAYED` when a sync sees that the explorer knows it, and
   a poll emits `TransactionStatusChanged` for that. Until then, a full sync does not bring back
   the coins that it spends, also when the explorer still lists them.
+- A pending transaction now becomes `INVALID` when the network has another transaction that
+  spends one of its coins, such as a later `send` after one that never arrived. It then no
+  longer reserves its coins, and a poll emits `TransactionStatusChanged` when it finds this. If
+  a full sync finds the transaction on the network after all, it becomes `RELAYED` or `CONFIRMED`.
 - `send`, `broadcastSigned`, the two create calls and `clearData()` now wait for each other, so
   `clearData()` can take as long as a broadcast that is running.
 - `send` and `broadcastSigned` now succeed when the explorer answers that the network has

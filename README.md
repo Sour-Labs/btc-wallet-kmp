@@ -297,7 +297,8 @@ What a failed `send` leaves behind depends on its cause:
   `refresh()` before the retry.
 - After a timeout, a dropped connection or a 5xx the payment may still go through. The wallet
   then shows it as pending and counts its coins as locked, and a retry would pay a second time
-  from other coins. If it never arrived, the next full sync frees its coins.
+  from other coins. If it never arrived, the next full sync frees its coins, and it becomes
+  `INVALID` once the network has a later transaction that spends one of them.
 
 ### Creating Transactions Without Broadcasting
 
@@ -407,7 +408,7 @@ val tx = wallet.getTransaction("txid...")
 tx?.let {
     println("Amount: ${it.amount} sats")
     println("Fee: ${it.fee} sats")
-    println("Status: ${it.status}")  // PENDING, RELAYED, CONFIRMED, FAILED
+    println("Status: ${it.status}")  // PENDING, RELAYED, CONFIRMED, INVALID
     println("Confirmations: ${it.confirmations(currentBlockHeight)}")
 }
 ```

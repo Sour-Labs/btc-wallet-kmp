@@ -356,7 +356,8 @@ class BitcoinKit private constructor(
      *   or a cancellation during the broadcast. The payment may go through, so the pending
      *   entry stays and the coins are [BalanceInfo.locked]. Check [transactions] before a
      *   retry, which would pay again from other coins. If the transaction never arrived, the
-     *   next full sync frees its coins, but the pending entry stays until [clearData].
+     *   next full sync frees its coins. The pending entry stays until [clearData], or becomes
+     *   [TransactionStatus.INVALID] once the network has a later transaction with those coins.
      *
      * @return the transaction ID if successful, also when the explorer answers that the
      *   network has this transaction already
