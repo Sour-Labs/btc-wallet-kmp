@@ -105,7 +105,7 @@ class BitcoinKitSendTest {
                     posted += tx
                     onBroadcast(exchange, tx)
                 }
-                path == "/blocks/tip/height" -> exchange.answer(200, "110")
+                path == "/blocks/tip/hash" -> exchange.answer(200, "tip")
                 path == "/blocks" -> exchange.answer(
                     200,
                     """[{"id":"tip","height":110,"version":1,"timestamp":0,"tx_count":1,"size":1,"weight":1,""" +

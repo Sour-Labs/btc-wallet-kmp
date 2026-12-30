@@ -251,11 +251,19 @@ open class BlockchainExplorerApi internal constructor(
     }
 
     /**
+     * Get the hash of the chain tip.
+     */
+    suspend fun getTipHash(): String = withRetry {
+        log.d { "GET /blocks/tip/hash" }
+        client.get("$baseUrl/blocks/tip/hash").bodyAsText().trim()
+    }
+
+    /**
      * Get block hash at height.
      */
     suspend fun getBlockHash(height: Int): String = withRetry {
         log.d { "GET /block-height/$height" }
-        client.get("$baseUrl/block-height/$height").bodyAsText()
+        client.get("$baseUrl/block-height/$height").bodyAsText().trim()
     }
 
     /**
