@@ -42,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 private const val DESTINATION = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
@@ -66,6 +67,10 @@ class BitcoinKitSendTest {
     private var chainTxCount = 1
     @Volatile
     private var coinIsListed = true
+
+    /** The height of the explorer's newest block. */
+    @Volatile
+    private var tipHeight = 110
 
     /** How many coins of 100,000 sats that address has. */
     @Volatile
@@ -108,8 +113,8 @@ class BitcoinKitSendTest {
                 path == "/blocks/tip/hash" -> exchange.answer(200, "tip")
                 path == "/blocks" -> exchange.answer(
                     200,
-                    """[{"id":"tip","height":110,"version":1,"timestamp":0,"tx_count":1,"size":1,"weight":1,""" +
-                        """"merkle_root":"m","mediantime":0,"nonce":0,"bits":0}]"""
+                    """[{"id":"tip","height":$tipHeight,"version":1,"timestamp":${Clock.System.now().epochSeconds},""" +
+                        """"tx_count":1,"size":1,"weight":1,"merkle_root":"m","mediantime":0,"nonce":0,"bits":0}]"""
                 )
                 path.endsWith("/utxo") -> {
                     val coins = if (coinIsListed) {
@@ -207,7 +212,7 @@ class BitcoinKitSendTest {
 
     /** Start the kit with [coins] confirmed coins of 100,000 sats, on one address each. */
     private suspend fun startWith(coins: Int) {
-        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "tip", timestamp = 0))
+        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "tip", timestamp = Clock.System.now().epochSeconds))
         kit.start(SyncMode.IncrementalOnly)
         val keys = storage.publicKeyStorage.getKeys(isExternal = true).sortedBy { it.index }.take(coins)
         storage.unspentOutputStorage.saveUtxos(keys.mapIndexed { i, key ->
@@ -245,6 +250,26 @@ class BitcoinKitSendTest {
         assertRecorded(posted.single())
         assertEquals(emptyList(), kit.getUnspentOutputs())
         assertEquals(110, posted.single().lockTime, "the tip height")
+    }
+
+    /** The wallet synced to height 110 before, and the explorer's node is only at 108 now. */
+    @Test
+    fun anExplorerBehindTheStoredTipAcceptsASend() = test {
+        storage.blockInfoStorage.saveBlockInfo(
+            BlockInfo(height = 110, hash = "higher", timestamp = Clock.System.now().epochSeconds)
+        )
+        tipHeight = 108
+        onBroadcast = { exchange, tx ->
+            // The rule of a node: its next block must be above the lock time.
+            if (tx.lockTime < tipHeight + 1) exchange.answer(200, tx.txid.toString())
+            else exchange.answer(400, """sendrawtransaction RPC error: {"code":-26,"message":"non-final"}""")
+        }
+        startWithSyncedCoin()
+
+        send().getOrThrow()
+
+        assertEquals(108, posted.single().lockTime)
+        assertEquals(110, kit.getLastBlockInfo()?.height, "the higher tip stays stored")
     }
 
     @Test

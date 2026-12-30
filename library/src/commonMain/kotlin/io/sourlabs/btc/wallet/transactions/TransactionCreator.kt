@@ -10,6 +10,7 @@ import io.sourlabs.btc.wallet.api.SigningException
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.HDWalletManager
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
+import io.sourlabs.btc.wallet.models.BlockInfo
 import io.sourlabs.btc.wallet.models.ScriptType
 import io.sourlabs.btc.wallet.models.TransactionStatus
 import io.sourlabs.btc.wallet.models.TransactionType
@@ -29,8 +30,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 private val log = Logger.withTag("TransactionCreator")
+
+// A tip older than this gives no lock time, as in Bitcoin Core.
+private val MAX_TIP_AGE = 8.hours
 
 /**
  * Information about a transaction to be created.
@@ -131,14 +138,28 @@ data class CreatedTransaction(
 /**
  * Orchestrates transaction creation: UTXO selection, building, and signing.
  */
-class TransactionCreator(
+class TransactionCreator internal constructor(
     private val hdWalletManager: HDWalletManager,
     private val publicKeyManager: PublicKeyManager,
     private val utxoProvider: UnspentOutputProvider,
     private val addressConverter: AddressConverter,
     private val transactionStorage: TransactionStorage,
     private val unspentOutputStorage: UnspentOutputStorage,
+    // The last tip of the explorer that gets the broadcasts, or null when it is not known.
+    private val explorerTip: () -> BlockInfo?,
 ) {
+    constructor(
+        hdWalletManager: HDWalletManager,
+        publicKeyManager: PublicKeyManager,
+        utxoProvider: UnspentOutputProvider,
+        addressConverter: AddressConverter,
+        transactionStorage: TransactionStorage,
+        unspentOutputStorage: UnspentOutputStorage,
+    ) : this(
+        hdWalletManager, publicKeyManager, utxoProvider, addressConverter, transactionStorage, unspentOutputStorage,
+        explorerTip = { null }
+    )
+
     private val selector = UnspentOutputSelector(
         walletScriptType = ScriptType.fromPurpose(hdWalletManager.purpose),
     )
@@ -157,9 +178,18 @@ class TransactionCreator(
     /**
      * The lock time of a new transaction: the height of the last synced chain tip, so that
      * only a later block can include it. Bitcoin Core does this against fee sniping, so a
-     * lock time of 0 would also help to identify the wallet. It is 0 before the first sync.
+     * lock time of 0 would also help to identify the wallet.
+     *
+     * A node rejects a lock time above its own tip. So when the explorer is behind the stored
+     * tip, its lower height counts. Without a recent tip it is 0, as in Bitcoin Core: an old
+     * height would protect nothing, and would show when the wallet last synced.
      */
-    private suspend fun tipLockTime(): Long = utxoProvider.currentTipHeight()?.toLong() ?: 0
+    private suspend fun tipLockTime(): Long {
+        val storedTip = utxoProvider.currentTip() ?: return 0
+        val tip = listOfNotNull(storedTip, explorerTip()).minBy { it.height }
+        val age = Clock.System.now() - Instant.fromEpochSeconds(tip.timestamp)
+        return if (age > MAX_TIP_AGE) 0 else tip.height.toLong()
+    }
 
     /**
      * Up-front validation shared by [create], [createWithUtxos], and

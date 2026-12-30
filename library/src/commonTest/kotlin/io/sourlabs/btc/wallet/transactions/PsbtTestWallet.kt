@@ -36,6 +36,7 @@ import io.sourlabs.btc.wallet.utxo.UnspentOutputProvider
 import kotlin.io.encoding.Base64
 import kotlin.test.assertEquals
 import kotlin.test.fail
+import kotlin.time.Clock
 
 internal val TEST_MNEMONIC = listOf(
     "abandon", "abandon", "abandon", "abandon", "abandon", "abandon",
@@ -125,7 +126,7 @@ internal class PsbtTestWallet private constructor(
             val converter = AddressConverter(config.network)
             val storage = InMemoryWalletStorage()
             // UTXOs are stamped at height 100; a tip at 110 makes them spendable.
-            storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = 0))
+            storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = Clock.System.now().epochSeconds))
             val publicKeyManager = PublicKeyManager(HdWalletKeySource(hd), storage.publicKeyStorage, gapLimit = 20)
             publicKeyManager.initialize()
             lateinit var wallet: PsbtTestWallet

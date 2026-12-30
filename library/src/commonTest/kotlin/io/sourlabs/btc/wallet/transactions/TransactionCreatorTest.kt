@@ -25,6 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 
 /**
  * Covers PR-02 (audit finding C2): after create*() succeeds, the wallet must reflect the
@@ -42,7 +44,7 @@ class TransactionCreatorTest {
     // A well-known external (non-wallet) destination from the BIP-173 test vectors.
     private val externalDestination = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
-    private suspend fun newFixture(): Fixture {
+    private suspend fun newFixture(explorerTip: BlockInfo? = null): Fixture {
         val hd = HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP84, Network.MAINNET)
         val converter = AddressConverter(Network.MAINNET)
         val storage = InMemoryWalletStorage()
@@ -51,7 +53,7 @@ class TransactionCreatorTest {
         // selectable. PR-09 changed confirmations to be derived from the tip
         // rather than stored on each UTXO, so this seeding step replaces the
         // old "confirmations = 6" field on test fixtures.
-        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = 0))
+        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = Clock.System.now().epochSeconds))
         val pkm = PublicKeyManager(HdWalletKeySource(hd), storage.publicKeyStorage, gapLimit = 20)
         val provider = UnspentOutputProvider(
             storage = storage.unspentOutputStorage,
@@ -65,6 +67,7 @@ class TransactionCreatorTest {
             addressConverter = converter,
             transactionStorage = storage.transactionStorage,
             unspentOutputStorage = storage.unspentOutputStorage,
+            explorerTip = { explorerTip },
         )
         return Fixture(hd, converter, storage, pkm, creator)
     }
@@ -520,6 +523,32 @@ class TransactionCreatorTest {
         val tx = f.creator.createWithUtxos(externalDestination, 30_000, 1, listOf(utxo))
 
         assertEquals(0, tx.transaction.lockTime)
+    }
+
+    private suspend fun lockTime(storedTip: BlockInfo, explorerTip: BlockInfo?): Long {
+        val f = newFixture(explorerTip)
+        f.publicKeyManager.initialize()
+        f.storage.blockInfoStorage.saveBlockInfo(storedTip)
+        val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+        f.storage.unspentOutputStorage.saveUtxo(utxoBoundTo(key, f.converter, 1, 100_000))
+        return f.creator.create(externalDestination, 30_000, 1).transaction.lockTime
+    }
+
+    private fun tip(height: Int, ageInHours: Int) =
+        BlockInfo(height, hash = "h", timestamp = (Clock.System.now() - ageInHours.hours).epochSeconds)
+
+    @Test
+    fun theLockTimeIsTheLowerOfTheStoredTipAndTheTipOfTheExplorer() = runTest {
+        assertEquals(108, lockTime(tip(110, ageInHours = 0), explorerTip = tip(108, ageInHours = 0)))
+        assertEquals(110, lockTime(tip(110, ageInHours = 0), explorerTip = tip(112, ageInHours = 0)))
+    }
+
+    /** Bitcoin Core also takes 0 when its tip is more than 8 hours old. */
+    @Test
+    fun theLockTimeIsZeroWhenTheTipIsOld() = runTest {
+        assertEquals(110, lockTime(tip(110, ageInHours = 7), explorerTip = null))
+        assertEquals(0, lockTime(tip(110, ageInHours = 9), explorerTip = null))
+        assertEquals(0, lockTime(tip(110, ageInHours = 0), explorerTip = tip(108, ageInHours = 9)))
     }
 
     // ─── Consensus-validity gate (crypto review F4) ───

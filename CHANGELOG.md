@@ -96,8 +96,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `changeOutputIndex` gives the position of the change. An `OP_RETURN` output stays last.
 - New transactions, sweeps and PSBTs now have the height of the last synced chain tip as
   their lock time, as in Bitcoin Core, against fee sniping. It used to be 0, which also
-  helped to identify the wallet. It stays 0 when no tip is known. `TransactionBuilder` itself
-  still uses 0 by default, and `buildSweep` has a new `lockTime` parameter.
+  helped to identify the wallet. When the explorer is behind that tip, its own lower height is
+  used, because its node would reject a higher one. It stays 0 when no tip is known, or when
+  the tip is more than 8 hours old. `TransactionBuilder` itself still uses 0 by default, and
+  `buildSweep` has a new `lockTime` parameter.
 
 ### Security
 
