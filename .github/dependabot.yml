@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    # A dependency joins the first group that matches it. A major update
+    # outside the first two groups gets its own pull request.
+    groups:
+      # bitcoin-kmp builds on secp256k1-kmp, so test their updates together.
+      acinq:
+        patterns:
+          - "fr.acinq.*"
+      ktor:
+        patterns:
+          - "io.ktor:*"
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
