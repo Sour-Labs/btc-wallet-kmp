@@ -68,7 +68,7 @@ data class WalletPublicKey(
 
     /**
      * Last seen mempool tx_count for this address. -1 when the next full sync must read
-     * its coins again, after a send whose outcome is not clear.
+     * its coins again, after a send from it.
      */
     val lastSyncedMempoolTxCount: Int = 0,
 

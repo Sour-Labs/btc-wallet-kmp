@@ -63,10 +63,12 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   did not take the transaction, and keep it when that is not clear (see Fixed).
   `createTransaction` and `createSweepTransaction` still record the spend at once, for a
   caller that broadcasts with `broadcastTransaction`. A rejection there does not undo the
-  record: the coins stay reserved until new activity on their addresses or `clearData()`,
-  and the pending entry stays until `clearData()`.
-- These four calls and `clearData()` now wait for each other, so `clearData()` can take as
-  long as a broadcast that is running.
+  record: the coins stay reserved, and the pending entry stays, until `clearData()`.
+- A pending transaction now becomes `RELAYED` when a sync sees that the explorer knows it, and
+  a poll emits `TransactionStatusChanged` for that. Until then, a full sync does not bring back
+  the coins that it spends, also when the explorer still lists them.
+- `send`, `broadcastSigned`, the two create calls and `clearData()` now wait for each other, so
+  `clearData()` can take as long as a broadcast that is running.
 - `send` and `broadcastSigned` now succeed when the explorer answers that the network has
   the transaction already.
 - Coin selection now decides between equal coins by their id, not by the order in which the
@@ -89,16 +91,18 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 - A `BitcoinKit.send` that the network did not take no longer removes the coins from the
   balance or leaves a pending transaction. A retry can use the same coins. This covers a
-  rejection by the explorer's node, a redirect, a 401 or 403, a device that is offline or
-  can't connect, and a kit with no active sync. On Linux, a refused connection still counts
-  as not clear.
-- When the outcome is not clear (a timeout, a dropped connection, a 5xx, another 4xx, a
-  cancellation during the broadcast), `send` still records the spend, so that the same
-  coins are not spent again. `broadcastSigned` now does so too: it used to record nothing.
-- A full sync now brings back the coins of such a send if it never reached the network. It
+  rejection by the explorer's node, an explorer that did not handle the request (a 307, 308,
+  401, 403, 404, 405 or 429, or a failed request for an access token), a device that is
+  offline or can't connect, and a kit with no active sync. On Linux, a refused connection
+  still counts as not clear.
+- When the outcome is not clear (a timeout, a dropped connection, a 5xx, another 3xx or 4xx, a
+  cancellation during the broadcast), `send` still records a pending transaction, and locks
+  the coins, so that they are not spent again. They count in `BalanceInfo.locked`, no longer
+  as gone. `broadcastSigned` now does so too: it used to record nothing.
+- A full sync now frees the coins of such a send if the explorer still lists them. It
   used to skip their addresses, because nothing had changed on the explorer, so the balance
   stayed too low. `PublicKeyStorage.updateSyncState` now gets a `mempoolTxCount` of -1 for
-  the addresses that it spends from, which a custom storage must keep. Coins that an earlier
+  the addresses that a send spends from, which a custom storage must keep. Coins that an earlier
   version hid need a `clearData()` and `start()`.
 - A full sync that runs during a spend no longer stores what it read about the spent
   address before the spend. It reads that address again.

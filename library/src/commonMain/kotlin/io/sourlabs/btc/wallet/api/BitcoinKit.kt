@@ -239,9 +239,8 @@ class BitcoinKit private constructor(
      * it spends leave the balance, its keys are marked used, and it shows as pending in
      * [transactions]. [broadcastTransaction] does not change that record, even when
      * the explorer rejects the transaction. The coins stay reserved for it, also
-     * across full syncs. If it never reaches the network, they come back only when a full
-     * sync finds new activity on their addresses, or with [clearData] and [start]. The
-     * pending entry stays until [clearData].
+     * across full syncs. If it never reaches the network, they come back only with
+     * [clearData] and [start], and the pending entry stays until then.
      *
      * Waits for a [send] or [broadcastSigned] that is running.
      * @return the created transaction (not yet broadcast)
@@ -349,15 +348,15 @@ class BitcoinKit private constructor(
      * The spend is recorded: spent UTXOs removed, a pending entry in [transactions] and,
      * after the broadcast, keys marked used. What a failure leaves depends on its cause:
      * - The network did not take the transaction: the explorer's node rejected it, the
-     *   explorer refused the request (a redirect, a 401 or a 403), the device could not
-     *   connect, or no sync is running. The wallet's state is as it was, and a retry can use
-     *   the same coins. If the rejection says `missingorspent`, the stored coins are out of
-     *   date: call [refresh] before the retry.
-     * - The outcome is not clear: a timeout, a dropped connection, a 5xx, another 4xx, or a
-     *   cancellation during the broadcast. The record stays, because the payment may go
-     *   through. Check [transactions] before a retry, which would pay again from other
-     *   coins. If the transaction never arrived, the next full sync brings its coins back,
-     *   but the pending entry stays until [clearData].
+     *   explorer did not handle the request (a 307, 308, 401, 403, 404, 405 or 429, or no
+     *   access token), the device could not connect, or no sync is running. The wallet's
+     *   state is as it was, and a retry can use the same coins. If the rejection says
+     *   `missingorspent`, the stored coins are out of date: call [refresh] before the retry.
+     * - The outcome is not clear: a timeout, a dropped connection, a 5xx, another 3xx or 4xx,
+     *   or a cancellation during the broadcast. The payment may go through, so the pending
+     *   entry stays and the coins are [BalanceInfo.locked]. Check [transactions] before a
+     *   retry, which would pay again from other coins. If the transaction never arrived, the
+     *   next full sync frees its coins, but the pending entry stays until [clearData].
      *
      * @return the transaction ID if successful, also when the explorer answers that the
      *   network has this transaction already

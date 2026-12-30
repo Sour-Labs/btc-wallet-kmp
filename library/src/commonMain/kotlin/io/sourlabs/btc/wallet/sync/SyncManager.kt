@@ -846,6 +846,12 @@ class SyncManager internal constructor(
                             TransactionStatus.CONFIRMED
                         )
                     )
+                } else if (tx.status == TransactionStatus.PENDING) {
+                    // The explorer knows it, so from now on its list of coins counts.
+                    transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED)
+                    _events.emit(
+                        WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
+                    )
                 }
             } catch (e: Exception) {
                 log.w(e) { "Failed to check status for txId=${tx.txId}; continuing" }

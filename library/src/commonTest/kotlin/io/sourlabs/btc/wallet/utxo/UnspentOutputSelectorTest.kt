@@ -37,6 +37,17 @@ class UnspentOutputSelectorTest {
     }
 
     @Test
+    fun theIdDecidesBetweenEqualCoinsNotTheirOrder() {
+        val coins = (0..4).map { createUtxo(100_000).copy(outputIndex = it) }
+        for (strategy in SelectionStrategy.entries) {
+            for (order in listOf(coins, coins.reversed())) {
+                val result = selector.select(order, 50_000, 10, p2wpkhDestination, strategy)
+                assertEquals(coins.take(1), result?.selectedUtxos, "$strategy")
+            }
+        }
+    }
+
+    @Test
     fun testBasicSelection() {
         val utxos = listOf(
             createUtxo(100_000),

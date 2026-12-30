@@ -19,7 +19,8 @@ data class BalanceInfo(
 
     /**
      * Balance that is locked and cannot be spent.
-     * Includes time-locked outputs or plugin-locked UTXOs.
+     * Includes time-locked outputs or plugin-locked UTXOs, and the coins of a send
+     * whose outcome is not clear, until the next full sync.
      */
     val locked: Long
 ) {

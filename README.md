@@ -291,12 +291,13 @@ result.onSuccess { txId ->
 What a failed `send` leaves behind depends on its cause:
 
 - When the network did not take the transaction, nothing changes in the wallet, so you can
-  retry it. That is so when the explorer's node rejects it, when the device is offline or
-  can't connect, and when no sync is running. If the error says `missingorspent`, the stored
-  coins are out of date: call `refresh()` before the retry.
-- After a timeout, a dropped connection, a 5xx or another 4xx the payment may still go
-  through. The wallet then shows it as pending, and a retry would pay a second time from
-  other coins. If it never arrived, the next full sync brings its coins back.
+  retry it. That is so when the explorer's node rejects it, when the explorer refuses the
+  request (for example with a 429), when the device is offline or can't connect, and when no
+  sync is running. If the error says `missingorspent`, the stored coins are out of date: call
+  `refresh()` before the retry.
+- After a timeout, a dropped connection or a 5xx the payment may still go through. The wallet
+  then shows it as pending and counts its coins as locked, and a retry would pay a second time
+  from other coins. If it never arrived, the next full sync frees its coins.
 
 ### Creating Transactions Without Broadcasting
 

@@ -20,7 +20,6 @@ import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import io.sourlabs.btc.wallet.sync.provesNotBroadcast
 import io.sourlabs.btc.wallet.sync.saysAlreadyBroadcast
-import io.sourlabs.btc.wallet.sync.saysInputsSpent
 import io.sourlabs.btc.wallet.utxo.SelectionResult
 import io.sourlabs.btc.wallet.utxo.SelectionStrategy
 import io.sourlabs.btc.wallet.utxo.UnspentOutputProvider
@@ -266,10 +265,10 @@ class TransactionCreator(
      * broadcast it much later, so a full sync must not bring its coins back before that.
      */
     private suspend fun recordOutgoingTransaction(unsignedTx: UnsignedTransaction, signedTx: Transaction) =
-        recordSpend(unsignedTx.spend(signedTx), reread = false)
+        recordSpend(unsignedTx.spend(signedTx), isUnclear = false)
 
     /**
-     * Mark input/change keys as used and [reserve] the spend, so the wallet immediately
+     * Mark input/change keys as used and take the coins of the spend, so the wallet immediately
      * reflects the transaction. Called from each `create*` path after a successful sign,
      * and from [broadcast] once the network has the transaction or may have it, so a
      * subsequent `create*` call in the same process doesn't re-select the same UTXOs or
@@ -285,26 +284,38 @@ class TransactionCreator(
      * until explicitly cleared. That is the documented trade-off for keeping
      * `createTransaction()` side-effecting; see PR-02 of the OSS readiness audit for the
      * rationale.
+     *
+     * The coins are deleted, or with [isUnclear] only locked. A full sync frees a locked coin
+     * that the explorer still lists, but it does not bring back a deleted coin that a `PENDING`
+     * entry spends; see [io.sourlabs.btc.wallet.sync.TransactionProcessor.processUtxos].
      */
-    private suspend fun recordSpend(spend: Spend, reread: Boolean) {
+    private suspend fun recordSpend(spend: Spend, isUnclear: Boolean) {
         for (key in spend.inputKeys.distinctBy { it.path }) {
             publicKeyManager.markAsUsed(key.path)
         }
         spend.changeKey?.let { publicKeyManager.markAsUsed(it.path) }
-        reserve(spend, reread)
+        if (isUnclear) {
+            lockCoins(spend)
+        } else {
+            savePendingEntry(spend)
+            publicKeyManager.changeCoins(spend.inputKeys, reread = false) {
+                unspentOutputStorage.deleteUtxos(spend.utxos.map { it.id })
+            }
+        }
     }
 
-    /**
-     * Persist a `PENDING` [WalletTransaction] and remove the spent UTXOs. An entry that a
-     * poll or an earlier try stored for this transaction stands. For [reread], see
-     * [PublicKeyManager.changeCoins].
-     */
-    private suspend fun reserve(spend: Spend, reread: Boolean) {
+    /** Persist a `PENDING` entry and lock the coins of [spend], until a full sync reads them again. */
+    private suspend fun lockCoins(spend: Spend) {
+        savePendingEntry(spend)
+        publicKeyManager.changeCoins(spend.inputKeys, reread = true) {
+            spend.utxos.forEach { unspentOutputStorage.updateSpendability(it.id, isSpendable = false) }
+        }
+    }
+
+    /** An entry that a poll or an earlier try stored for this transaction stands. */
+    private suspend fun savePendingEntry(spend: Spend) {
         if (!transactionStorage.exists(spend.txId)) {
             transactionStorage.saveTransaction(pendingTransaction(spend))
-        }
-        publicKeyManager.changeCoins(spend.inputKeys, reread) {
-            unspentOutputStorage.deleteUtxos(spend.utxos.map { it.id })
         }
     }
 
@@ -412,19 +423,17 @@ class TransactionCreator(
         submit: suspend (rawTxHex: String) -> Result<String>
     ): Result<String> {
         val draft = signed.draft
-        // The draft can be old, and its keys synced since then.
-        val inputKeys = draft.inputKeys.map { publicKeyManager.findByPath(it.path) ?: it }
-        return broadcast(Spend(draft.spentUtxos, inputKeys, draft.changeKey, signed.fee, signed.transaction), submit)
+        return broadcast(Spend(draft.spentUtxos, draft.inputKeys, draft.changeKey, signed.fee, signed.transaction), submit)
     }
 
     /**
      * Give the transaction of [spend] to the explorer with [submit], and record the spend
-     * unless the failure proves that the network did not take it. When that is not clear, the
-     * spend is recorded, so that its coins are not spent again.
+     * unless the failure proves that the network did not take it. When that is not clear, its
+     * coins stay locked, so that they are not spent again.
      *
-     * The spend is [reserve]d before, so that a process that dies during the broadcast leaves
-     * a pending entry, and that is undone after such a failure. The keys are marked used only
-     * after the broadcast, because the storage has no way to undo it.
+     * The coins are locked before, so that a process that dies during the broadcast leaves
+     * them locked, with a pending entry. That is undone after a failure that proves it. The
+     * keys are marked used only after the broadcast, because the storage has no way to undo it.
      */
     private suspend fun broadcast(spend: Spend, submit: suspend (rawTxHex: String) -> Result<String>): Result<String> {
         // Signing does not check for cancellation, and a cancelled HTTP call looks like a
@@ -432,14 +441,14 @@ class TransactionCreator(
         currentCoroutineContext().ensureActive()
         // Undo only what this call changes: an earlier try can have left an entry.
         var isNew = false
-        var coins = emptyList<UnspentOutput>()
+        var free = emptyList<String>()
         try {
             isNew = !transactionStorage.exists(spend.txId)
-            coins = spend.utxos.filter { unspentOutputStorage.exists(it.id) }
-            withContext(NonCancellable) { reserve(spend, reread = true) }
+            free = spend.utxos.map { it.id }.filter { unspentOutputStorage.getUtxo(it)?.isSpendable == true }
+            withContext(NonCancellable) { lockCoins(spend) }
             currentCoroutineContext().ensureActive()
         } catch (e: Exception) {
-            undoReserve(spend, coins, isNew, reread = false)
+            undoLock(spend, free, isNew)
             currentCoroutineContext().ensureActive()
             // Not sent: a payment that can't be recorded could be paid twice.
             return Result.failure(e)
@@ -448,7 +457,7 @@ class TransactionCreator(
         val result = submit(ByteVector(Transaction.write(spend.transaction)).toHex())
         val failure = result.exceptionOrNull()
         if (failure?.provesNotBroadcast() == true) {
-            undoReserve(spend, coins, isNew, reread = failure.saysInputsSpent())
+            undoLock(spend, free, isNew)
             return result
         }
 
@@ -457,8 +466,8 @@ class TransactionCreator(
         // outcome of the broadcast from the caller.
         withContext(NonCancellable) {
             try {
-                // Reserves again: a sync can have brought the coins back during the broadcast.
-                recordSpend(spend, reread = !isBroadcast)
+                // If unclear, locks again: a sync can have freed the coins during the broadcast.
+                recordSpend(spend, isUnclear = !isBroadcast)
             } catch (e: Exception) {
                 log.e(e) { "Could not record ${spend.txId} after its broadcast" }
             }
@@ -466,14 +475,24 @@ class TransactionCreator(
         return if (failure != null && isBroadcast) Result.success(spend.txId) else result
     }
 
-    /** Put [coins] back, and remove the pending entry if it [isNew]. */
-    private suspend fun undoReserve(spend: Spend, coins: List<UnspentOutput>, isNew: Boolean, reread: Boolean) =
+    /**
+     * Undo [lockCoins] for the coins that were [free] before it, and remove the pending entry if
+     * it [isNew]. The addresses stay marked for the next full sync: it frees the coins if this
+     * fails, and removes those that the explorer no longer lists.
+     */
+    private suspend fun undoLock(spend: Spend, free: List<String>, isNew: Boolean) =
         withContext(NonCancellable) {
             try {
-                publicKeyManager.changeCoins(spend.inputKeys, reread) { unspentOutputStorage.saveUtxos(coins) }
+                publicKeyManager.changeCoins(spend.inputKeys, reread = true) {
+                    free.forEach { unspentOutputStorage.updateSpendability(it, isSpendable = true) }
+                }
+            } catch (e: Exception) {
+                log.e(e) { "Could not unlock the coins of ${spend.txId}, which was not broadcast" }
+            }
+            try {
                 if (isNew) transactionStorage.deleteTransaction(spend.txId)
             } catch (e: Exception) {
-                log.e(e) { "Could not undo the record of ${spend.txId}, which was not broadcast" }
+                log.e(e) { "Could not remove the entry of ${spend.txId}, which was not broadcast" }
             }
         }
 

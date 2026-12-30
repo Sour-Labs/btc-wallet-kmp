@@ -243,15 +243,32 @@ class PsbtFinalizerTest {
 
         assertTrue(wallet.finalizer.broadcast(signed).isFailure)
 
-        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().isEmpty())
+        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().none { it.isSpendable })
         assertEquals(TransactionStatus.PENDING, wallet.storage.transactionStorage.getTransaction(signed.txId)?.status)
         assertTrue(wallet.publicKeyManager.findByPath(wallet.firstChangeKey().path)!!.isUsed)
 
         // A second try that is rejected does not remove what the first one left.
         wallet.broadcastFailure = NoExplorerClientException()
         assertTrue(wallet.finalizer.broadcast(signed).isFailure)
-        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().isEmpty())
+        assertTrue(wallet.storage.unspentOutputStorage.getAllUtxos().none { it.isSpendable })
         assertTrue(wallet.storage.transactionStorage.exists(signed.txId))
+    }
+
+    @Test
+    fun failedBroadcastKeepsWhatChangedInTheCoinsSinceTheDraft() = runTest {
+        val (wallet, draft) = builtPsbt()
+        val signed = wallet.finalizer.finalize(draft, decode(draft).signAll().bytes())
+        // While the user signed, a sync saw a new height for one coin and the app locked the other.
+        val coins = wallet.storage.unspentOutputStorage
+        val (synced, locked) = coins.getAllUtxos()
+        coins.saveUtxo(synced.copy(blockHeight = 105))
+        coins.updateSpendability(locked.id, isSpendable = false)
+        val before = coins.getAllUtxos()
+        wallet.broadcastFailure = NoExplorerClientException()
+
+        assertTrue(wallet.finalizer.broadcast(signed).isFailure)
+
+        assertEquals(before, coins.getAllUtxos())
     }
 
     @Test

@@ -26,10 +26,13 @@ class ProvesNotBroadcastTest {
             400 to """sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}""",
             400 to """sendrawtransaction RPC error: { "code": -25, "message": "bad-txns-inputs-missingorspent" }""",
             400 to "sendrawtransaction RPC error -26: txn-mempool-conflict",
-            301 to "moved",
+            307 to "moved",
             308 to "moved",
             401 to "unauthorized",
             403 to "forbidden",
+            404 to "not found",
+            405 to "method not allowed",
+            429 to "too many requests",
         )
         for ((status, body) in refusals) {
             assertTrue(broadcastFailure(status, body).provesNotBroadcast(), "$status $body")
@@ -39,7 +42,7 @@ class ProvesNotBroadcastTest {
 
     @Test
     fun anUnclearOutcomeDoesNot() = runTest {
-        for (status in listOf(404, 408, 429, 500, 502, 503, 504)) {
+        for (status in listOf(301, 302, 303, 400, 408, 500, 502, 503, 504)) {
             assertFalse(broadcastFailure(status, "error").provesNotBroadcast(), "$status")
         }
         // The explorer's own timeout to its node, which may have the transaction by then.

@@ -119,16 +119,15 @@ class UnspentOutputSelector(
     ): SelectionResult? {
         if (utxos.isEmpty()) return null
 
-        // The id decides between equal coins, not the order of the storage, which a rejected
-        // send changes when it puts its coins back. So a retry selects the same coins.
-        val byId = utxos.sortedBy { it.id }
+        // The id decides between equal coins, not the order of the storage, so a retry selects
+        // the same coins. Each read of an id encodes it, so only equal coins compare theirs.
         val sortedUtxos = when (strategy) {
-            SelectionStrategy.AUTOMATIC -> byId.sortedByDescending { it.value }
+            SelectionStrategy.AUTOMATIC, SelectionStrategy.LARGEST_FIRST -> utxos.sortedWith(LARGEST_FIRST_ORDER)
             // Lower blockHeight = older. Unconfirmed UTXOs (no blockHeight) sort last.
-            SelectionStrategy.OLDEST_FIRST -> byId.sortedBy { it.blockHeight ?: Int.MAX_VALUE }
-            SelectionStrategy.LARGEST_FIRST -> byId.sortedByDescending { it.value }
-            SelectionStrategy.SMALLEST_FIRST -> byId.sortedBy { it.value }
-            SelectionStrategy.PRIVACY_OPTIMIZED -> selectForPrivacy(byId, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)
+            SelectionStrategy.OLDEST_FIRST ->
+                utxos.sortedWith(compareBy<UnspentOutput> { it.blockHeight ?: Int.MAX_VALUE }.thenBy { it.id })
+            SelectionStrategy.SMALLEST_FIRST -> utxos.sortedWith(compareBy<UnspentOutput> { it.value }.thenBy { it.id })
+            SelectionStrategy.PRIVACY_OPTIMIZED -> selectForPrivacy(utxos, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)
         }
 
         return selectFromSorted(sortedUtxos, targetAmount, feeRate, destinationScriptType, subtractFeeFromAmount)
@@ -258,7 +257,7 @@ class UnspentOutputSelector(
         // to avoid linking multiple UTXOs together. Use the actual fee estimate (sized
         // against the candidate UTXO's own script type) so we don't prematurely stop
         // on a UTXO that cannot fund the transaction.
-        val singleUtxo = utxos.find { utxo ->
+        val singleUtxo = utxos.filter { utxo ->
             val fee = estimateFeeForInputsAndOutputs(
                 inputs = listOf(utxo.scriptType),
                 outputs = listOf(destinationScriptType),
@@ -266,13 +265,13 @@ class UnspentOutputSelector(
             )
             val required = if (subtractFeeFromAmount) targetAmount else targetAmount + fee
             utxo.value >= required
-        }
+        }.minByOrNull { it.id }
         if (singleUtxo != null) {
             return listOf(singleUtxo)
         }
 
         // Fall back to largest first
-        return utxos.sortedByDescending { it.value }
+        return utxos.sortedWith(LARGEST_FIRST_ORDER)
     }
 
     private fun estimateFeeForInputsAndOutputs(
@@ -280,4 +279,8 @@ class UnspentOutputSelector(
         outputs: List<ScriptType>,
         feeRate: Long,
     ): Long = FeeCalculator.estimateFee(inputs, outputs, feeRate)
+
+    private companion object {
+        val LARGEST_FIRST_ORDER = compareByDescending<UnspentOutput> { it.value }.thenBy { it.id }
+    }
 }

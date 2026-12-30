@@ -5,12 +5,12 @@ package io.sourlabs.btc.wallet.models
  */
 enum class TransactionStatus {
     /**
-     * Transaction created but not yet broadcast.
+     * Transaction created here, and not yet seen on the network by a sync.
      */
     PENDING,
 
     /**
-     * Transaction has been broadcast to the network.
+     * Transaction is known to the network but not in a block.
      */
     RELAYED,
 

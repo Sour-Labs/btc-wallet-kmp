@@ -163,23 +163,14 @@ class PublicKeyManager(
 
     /**
      * [change] the stored coins of [keys] for a spend. With [reread], the next full sync
-     * reads those coins again even if the explorer reports no new activity, which brings back
-     * the coins of a transaction that never arrived. Without it, a mark that was set after
-     * [keys] were read is removed: a full sync then leaves the coins as they are until the
-     * explorer reports new activity, so one that lags behind can't undo the change.
+     * reads those coins again even if the explorer reports no new activity, which frees the
+     * locked coins of a transaction that never arrived. Only that read removes the mark.
      */
     internal suspend fun changeCoins(keys: List<WalletPublicKey>, reread: Boolean, change: suspend () -> Unit) =
         coinsMutex.withLock {
             for (key in keys.distinctBy { it.path }) {
                 spendCounts[key.path] = (spendCounts[key.path] ?: 0) + 1
-                updateCounts(key.path) { stored ->
-                    val mempool = when {
-                        reread -> REREAD_TX_COUNT
-                        stored.lastSyncedMempoolTxCount == REREAD_TX_COUNT -> key.lastSyncedMempoolTxCount
-                        else -> stored.lastSyncedMempoolTxCount
-                    }
-                    stored.lastSyncedChainTxCount to mempool
-                }
+                if (reread) updateCounts(key.path) { it.lastSyncedChainTxCount to REREAD_TX_COUNT }
             }
             change()
         }

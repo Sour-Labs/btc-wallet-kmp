@@ -13,6 +13,7 @@ import io.sourlabs.btc.wallet.models.Purpose
 import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.TransactionStatus
 import io.sourlabs.btc.wallet.models.UnspentOutput
+import io.sourlabs.btc.wallet.models.WalletEvent
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import io.sourlabs.btc.wallet.storage.WalletStorage
@@ -25,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -64,6 +67,18 @@ class BitcoinKitSendTest {
     @Volatile
     private var coinIsListed = true
 
+    /** How many coins of 100,000 sats that address has. */
+    @Volatile
+    private var coinCount = 1
+
+    /** The unconfirmed transactions of the address with a coin, as the explorer lists them. */
+    @Volatile
+    private var mempoolTxIds: List<String> = emptyList()
+
+    /** How the explorer's login answers a request for an access token. */
+    @Volatile
+    private var onToken: (HttpExchange) -> Unit = {}
+
     /** Runs before the explorer answers `/address/{address}`. */
     @Volatile
     private var onAddress: () -> Unit = {}
@@ -95,21 +110,29 @@ class BitcoinKitSendTest {
                 )
                 path.endsWith("/utxo") -> {
                     val coins = if (coinIsListed) {
-                        """[{"txid":"$fundingTxId","vout":0,"value":100000,"status":{"confirmed":true,"block_height":100}}]"""
+                        (0 until coinCount).joinToString(",", "[", "]") {
+                            """{"txid":"$fundingTxId","vout":$it,"value":100000,"status":{"confirmed":true,"block_height":100}}"""
+                        }
                     } else {
                         "[]"
                     }
                     onUtxosRead()
                     exchange.answer(200, coins)
                 }
+                path == "/token" -> onToken(exchange)
                 path.endsWith("/txs/chain") -> exchange.answer(200, "[]")
+                path.endsWith("/txs/mempool") ->
+                    exchange.answer(200, mempoolTxIds.joinToString(",", "[", "]") { unconfirmed(it) })
+                path.removePrefix("/tx/") in mempoolTxIds -> exchange.answer(200, unconfirmed(path.removePrefix("/tx/")))
                 path.startsWith("/address/") -> {
                     onAddress()
                     val address = path.removePrefix("/address/")
-                    val count = if (address == fundedAddress) chainTxCount else 0
-                    val none = """{"funded_txo_count":0,"funded_txo_sum":0,"spent_txo_count":0,"spent_txo_sum":0,"tx_count":0}"""
-                    val chain = none.replace("\"tx_count\":0", "\"tx_count\":$count")
-                    exchange.answer(200, """{"address":"$address","chain_stats":$chain,"mempool_stats":$none}""")
+                    val isFunded = address == fundedAddress
+                    fun stats(count: Int) =
+                        """{"funded_txo_count":0,"funded_txo_sum":0,"spent_txo_count":0,"spent_txo_sum":0,"tx_count":$count}"""
+                    val chain = stats(if (isFunded) chainTxCount else 0)
+                    val mempool = stats(if (isFunded) mempoolTxIds.size else 0)
+                    exchange.answer(200, """{"address":"$address","chain_stats":$chain,"mempool_stats":$mempool}""")
                 }
                 else -> exchange.answer(404, "not found")
             }
@@ -127,11 +150,23 @@ class BitcoinKitSendTest {
                 onSelect()
                 return inner.unspentOutputStorage.getAllUtxos()
             }
+
+            override suspend fun updateSpendability(id: String, isSpendable: Boolean) {
+                check(!isSpendable || !unlockFails) { "database is locked" }
+                inner.unspentOutputStorage.updateSpendability(id, isSpendable)
+            }
         }
     }
-    private val syncConfig =
-        SyncConfig.CustomApi("http://127.0.0.1:${server.address.port}", pollingIntervalMs = 3_600_000)
-    private val kit = BitcoinKit.builder(
+
+    /** Makes the storage fail when a send unlocks its coins. */
+    @Volatile
+    private var unlockFails = false
+
+    private val baseUrl = "http://127.0.0.1:${server.address.port}"
+    private val syncConfig = SyncConfig.CustomApi(baseUrl, pollingIntervalMs = 3_600_000)
+    private val kit = kit(syncConfig)
+
+    private fun kit(syncConfig: SyncConfig) = BitcoinKit.builder(
         WalletConfig.FromMnemonic(
             mnemonic = List(11) { "abandon" } + "about",
             purpose = Purpose.BIP84,
@@ -148,6 +183,9 @@ class BitcoinKitSendTest {
         server.stop(0)
         executor.shutdownNow()
     }
+
+    private fun unconfirmed(txId: String) =
+        """{"txid":"$txId","version":2,"locktime":0,"vin":[],"vout":[],"size":1,"weight":4,"fee":1,"status":{"confirmed":false}}"""
 
     private fun HttpExchange.answer(status: Int, body: String) {
         val bytes = body.encodeToByteArray()
@@ -185,7 +223,7 @@ class BitcoinKitSendTest {
     }
 
     private suspend fun assertRecorded(tx: Transaction) {
-        assertEquals(emptyList(), kit.getUnspentOutputs().map { it.id }, "spent coins are removed")
+        assertEquals(emptyList(), kit.getSpendableOutputs().map { it.id }, "spent coins are not spendable")
         assertEquals(TransactionStatus.PENDING, assertNotNull(kit.getTransaction(tx.txid.toString())).status)
         assertEquals(1, storage.publicKeyStorage.getKeys(isExternal = false).count { it.isUsed }, "change key used")
     }
@@ -198,6 +236,7 @@ class BitcoinKitSendTest {
 
         assertEquals(posted.single().txid.toString(), txId)
         assertRecorded(posted.single())
+        assertEquals(emptyList(), kit.getUnspentOutputs())
     }
 
     @Test
@@ -317,11 +356,17 @@ class BitcoinKitSendTest {
         assertEquals(1, sharedScripts.size, "only the destination is shared, not the change address")
     }
 
-    /** Start the kit with a full sync, which finds one coin of 100,000 sats. */
+    /** Start the kit with a full sync, which finds [coinCount] coins of 100,000 sats. */
     private suspend fun startWithSyncedCoin() {
         fundedAddress = kit.firstReceiveAddress()
         kit.start()
-        assertEquals(100_000, kit.getBalance().spendable)
+        assertEquals(100_000L * coinCount, kit.getBalance().spendable)
+    }
+
+    /** Make the next full sync read the coins of the funded address, as after one that was stopped halfway. */
+    private suspend fun markUnread() {
+        val path = storage.publicKeyStorage.getKeys(isExternal = true).single { it.index == 0 }.path
+        storage.publicKeyStorage.updateSyncState(path, chainTxCount = -1, mempoolTxCount = 0, chainTipTxid = null)
     }
 
     private suspend fun sendAll() = kit.send(DESTINATION, amount = 100_000, feeRate = 10, subtractFeeFromAmount = true)
@@ -372,6 +417,143 @@ class BitcoinKitSendTest {
         kit.refresh()
 
         assertEquals(emptyList(), kit.getUnspentOutputs())
+
+        markUnread()
+        kit.refresh()
+
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "also when the sync reads the address again")
+    }
+
+    @Test
+    fun aFullSyncFreesOnlyTheCoinsOfTheUnclearSendOnAnAddress() = test {
+        coinCount = 2
+        startWithSyncedCoin()
+        rejectWith(504, "gateway timeout")
+        assertTrue(send().isFailure)
+        kit.createTransaction(DESTINATION, amount = 30_000, feeRate = 1)
+        assertEquals(0, kit.getBalance().spendable)
+
+        kit.refresh()
+
+        val sent = posted.single().txIn.single().outPoint
+        assertEquals(listOf("${sent.txid}:${sent.index}"), kit.getUnspentOutputs().map { it.id })
+        assertEquals(100_000, kit.getBalance().spendable)
+    }
+
+    @Test
+    fun coinsSpentDuringAFullSyncStaySpentIfTheExplorerStillListsThem() = test {
+        startWithSyncedCoin()
+        chainTxCount = 2 // New activity, so the sync reads the coins.
+        val arrived = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        onUtxosRead = {
+            arrived.complete(Unit)
+            release.await()
+        }
+        val syncing = async(Dispatchers.Default) { kit.refresh() }
+        arrived.await()
+        kit.createTransaction(DESTINATION, amount = 30_000, feeRate = 1)
+        release.countDown()
+        syncing.await()
+
+        assertEquals(emptyList(), kit.getUnspentOutputs())
+    }
+
+    @Test
+    fun aSpentCoinComesBackOnlyAfterTheExplorerKnewTheSpendAndDroppedIt() = test {
+        startWithSyncedCoin()
+        val txId = send().getOrThrow()
+
+        // The address has another unconfirmed transaction, so each sync reads the coins.
+        mempoolTxIds = listOf("f".repeat(64))
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "the explorer lags behind")
+
+        mempoolTxIds = listOf(txId)
+        coinIsListed = false
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs())
+        assertEquals(TransactionStatus.RELAYED, kit.getTransaction(txId)?.status)
+
+        mempoolTxIds = emptyList()
+        coinIsListed = true
+        kit.refresh()
+        assertEquals(100_000, kit.getBalance().spendable, "the network dropped the transaction")
+    }
+
+    @Test
+    fun aPollSeesThatTheExplorerKnowsAPendingTransaction() = test {
+        startWith(coins = 1)
+        val txId = send().getOrThrow()
+        val polling = kit(SyncConfig.CustomApi(baseUrl, pollingIntervalMs = 50))
+        val change = async(start = CoroutineStart.UNDISPATCHED) {
+            polling.events.filterIsInstance<WalletEvent.TransactionStatusChanged>().first()
+        }
+
+        mempoolTxIds = listOf(txId)
+        polling.start(SyncMode.IncrementalOnly)
+
+        assertEquals(
+            WalletEvent.TransactionStatusChanged(txId, TransactionStatus.PENDING, TransactionStatus.RELAYED),
+            change.await()
+        )
+        assertEquals(TransactionStatus.RELAYED, kit.getTransaction(txId)?.status)
+        polling.stop()
+    }
+
+    @Test
+    fun anAcceptedRetryOfASignedTransactionKeepsTheCoinsSpent() = test {
+        // Taproot, so that the PSBT needs no parent transaction from the explorer.
+        val watchOnly = BitcoinKit.builder(descriptorConfig(Purpose.BIP86)).syncConfig(syncConfig).build()
+        fundedAddress = watchOnly.firstReceiveAddress()
+        watchOnly.start()
+        val draft = watchOnly.buildPsbt(DESTINATION, amount = 30_000, feeRate = 1)
+        val signed = watchOnly.finalizeSigned(draft, Psbt.write(decode(draft).signAll()).toByteArray())
+        rejectWith(504, "gateway timeout")
+        assertTrue(watchOnly.broadcastSigned(signed).isFailure)
+        onBroadcast = { exchange, tx -> exchange.answer(200, tx.txid.toString()) }
+        watchOnly.broadcastSigned(signed).getOrThrow()
+
+        watchOnly.refresh()
+
+        assertEquals(emptyList(), watchOnly.getUnspentOutputs())
+        watchOnly.stop()
+    }
+
+    @Test
+    fun aFullSyncFreesTheCoinsOfARejectedSendThatTheStorageDidNotUnlock() = test {
+        startWithSyncedCoin()
+        rejectWith(400, """sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}""")
+        unlockFails = true
+
+        assertTrue(send().isFailure)
+
+        assertEquals(emptyList(), kit.transactions(), "the entry is removed all the same")
+        assertEquals(0, kit.getBalance().spendable)
+        kit.refresh()
+        assertEquals(100_000, kit.getBalance().spendable)
+    }
+
+    @Test
+    fun aSendChangesNothingWhenTheExplorersTokenCannotBeRenewed() = test {
+        val auth = SyncConfig.BlockStream.Auth("id", "secret", tokenUrl = "$baseUrl/token")
+        val withLogin = kit(SyncConfig.BlockStream(baseUrl, pollingIntervalMs = 3_600_000, auth = auth))
+        startWith(coins = 1)
+        withLogin.start(SyncMode.IncrementalOnly)
+        var tokens = 0
+        onToken = { exchange ->
+            if (tokens++ == 0) exchange.answer(200, """{"access_token":"t"}""") else exchange.answer(503, "down")
+        }
+        rejectWith(401, "token expired")
+
+        val result = withLogin.send(DESTINATION, amount = 30_000, feeRate = 1)
+        withLogin.stop()
+
+        assertTrue(result.isFailure)
+        assertEquals(1, posted.size)
+        assertEquals(2, tokens)
+        assertEquals(1, kit.getSpendableOutputs().size)
+        assertEquals(emptyList(), kit.transactions())
     }
 
     @Test
@@ -448,7 +630,7 @@ class BitcoinKitSendTest {
         onBroadcast = { exchange, tx ->
             runBlocking {
                 recorded = kit.getTransaction(tx.txid.toString())?.status
-                coins = kit.getUnspentOutputs().size
+                coins = kit.getSpendableOutputs().size
             }
             exchange.answer(200, tx.txid.toString())
         }
