@@ -133,4 +133,6 @@ When verifying features as part of a pipeline:
 
 ## Lessons
 - To test a full sync with no network, give `SyncManager`'s internal constructor a `newHttpClient` that returns a `MockEngine` client. `SyncManagerGapConvergenceTest` has an explorer with used addresses.
+- A full sync skips an address whose transaction counts did not change. Code that removes UTXOs locally must make those counts differ (`REREAD_TX_COUNT`), or a sync never brings the coins back.
+- To test `BitcoinKit` itself with no network, point `SyncConfig.CustomApi` at a JDK `HttpServer` in `jvmTest`, as `BitcoinKitSendTest` does.
 - No check compiles the Kotlin examples in `README.md`. When you change one, paste it into a temporary `jvmTest` and run it.

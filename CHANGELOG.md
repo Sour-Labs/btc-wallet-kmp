@@ -59,6 +59,12 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   throws `WalletInitializationException`. Such a key used to fail later, when the first
   address was derived.
 
+- `BitcoinKit.send` now records the spend after the broadcast, not before it (see Fixed).
+  `createTransaction` and `createSweepTransaction` still record it at once, for a caller
+  that broadcasts with `broadcastTransaction`. A rejection there does not undo the
+  record: the next full sync brings the coins back, and the pending entry stays until
+  `clearData()`. These two calls and `clearData()` now wait for a `send` that is running.
+
 ### Security
 
 - `toString()` of every `WalletConfig` now prints `***` for the mnemonic, passphrase,
@@ -74,6 +80,17 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
+- A `BitcoinKit.send` that the explorer rejects (a 4xx), or that runs with no active
+  sync, no longer removes the coins from the balance or leaves a pending transaction. A
+  retry can use the same coins. When the outcome is not clear (a timeout, a dropped
+  connection, a 5xx, a cancellation), or the network has the transaction already, the
+  spend is still recorded, so that the same coins are not spent again.
+- A full sync now brings back the coins of a recorded transaction that never reached the
+  network. It used to skip their addresses, because nothing had changed on the explorer,
+  so the balance stayed too low. `PublicKeyStorage.updateSyncState` now gets a
+  `mempoolTxCount` of -1 for the addresses that a recorded transaction spends from,
+  which a custom storage must keep. Coins that an earlier version hid need a
+  `clearData()` and `start()`.
 - One full sync now finds every address of a restored wallet that is within the gap
   limit. It also scans the keys that it derives when a used address extends the gap,
   and repeats until no new keys appear (at most 50 passes; the next full sync scans

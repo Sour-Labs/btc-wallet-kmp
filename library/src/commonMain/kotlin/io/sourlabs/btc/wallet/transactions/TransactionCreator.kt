@@ -1,5 +1,7 @@
 package io.sourlabs.btc.wallet.transactions
 
+import co.touchlab.kermit.Logger
+import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ScriptFlags
 import fr.acinq.bitcoin.Transaction
 import io.sourlabs.btc.wallet.api.InvalidAddressException
@@ -16,10 +18,20 @@ import io.sourlabs.btc.wallet.models.WalletPublicKey
 import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.sync.provesNotBroadcast
 import io.sourlabs.btc.wallet.utxo.SelectionResult
 import io.sourlabs.btc.wallet.utxo.SelectionStrategy
 import io.sourlabs.btc.wallet.utxo.UnspentOutputProvider
 import io.sourlabs.btc.wallet.utxo.UnspentOutputSelector
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
+
+private val log = Logger.withTag("TransactionCreator")
+
+// Stored as a key's lastSyncedMempoolTxCount to make the next full sync read the coins
+// of its address again. No real count equals it.
+private const val REREAD_TX_COUNT = -1
 
 /**
  * Information about a transaction to be created.
@@ -257,9 +269,9 @@ class TransactionCreator(
     /**
      * Reserve the spent UTXOs locally, mark input/change keys as used, and persist a
      * `PENDING` [WalletTransaction] so the wallet immediately reflects the transaction.
-     * Called from each `create*` path after a successful sign, so a subsequent
-     * `create*` call in the same process doesn't re-select the same UTXOs or reuse
-     * the same change address.
+     * Called from each `create*` path after a successful sign, and from [send] after
+     * the broadcast, so a subsequent `create*` call in the same process doesn't
+     * re-select the same UTXOs or reuse the same change address.
      *
      * [changeKey] must be the exact key the builder allocated for this tx's change
      * output (null for a sweep or a no-change build). Don't re-derive it from the
@@ -267,11 +279,12 @@ class TransactionCreator(
      * could shift "lowest unused internal key" away from the one the builder picked,
      * and the cost of getting that wrong is silently marking the wrong key used.
      *
-     * If the caller never actually broadcasts the resulting transaction, the next
-     * full sync will reconcile by re-adding the unspent outputs and the `PENDING`
-     * entry stays dangling until explicitly cleared. That's the documented trade-off
-     * for keeping `createTransaction()` side-effecting; see PR-02 of the OSS readiness
-     * audit for the rationale.
+     * If the transaction never reaches the network, the next full sync reconciles by
+     * re-adding the unspent outputs, and the `PENDING` entry stays dangling until
+     * explicitly cleared. The explorer's counts for the input addresses are then the
+     * same as before, so the sync would skip them: [REREAD_TX_COUNT] prevents that.
+     * The dangling entry is the documented trade-off for keeping `createTransaction()`
+     * side-effecting; see PR-02 of the OSS readiness audit for the rationale.
      */
     private suspend fun recordSpend(
         utxos: List<UnspentOutput>,
@@ -285,6 +298,19 @@ class TransactionCreator(
         }
         changeKey?.let { publicKeyManager.markAsUsed(it.path) }
         unspentOutputStorage.deleteUtxos(utxos.map { it.id })
+        for (path in inputKeys.map { it.path }.distinct()) {
+            try {
+                val key = publicKeyManager.findByPath(path) ?: continue
+                publicKeyManager.recordSyncState(
+                    path, key.lastSyncedChainTxCount, REREAD_TX_COUNT, key.lastSyncedChainTipTxid
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A custom storage may refuse a negative count. The spend must still be recorded.
+                log.w(e) { "Could not mark $path to be read again" }
+            }
+        }
 
         val inputAmount = utxos.sumOf { it.value }
         // Sum every output paying to one of our scriptPubKeys, not just the change
@@ -346,7 +372,7 @@ class TransactionCreator(
     }
 
     /**
-     * Create and sign a transaction.
+     * Create and sign a transaction, and record the spend; see [recordSpend].
      *
      * @param toAddress destination address
      * @param amount amount to send in satoshis
@@ -363,6 +389,57 @@ class TransactionCreator(
         rbfEnabled: Boolean = true,
         subtractFeeFromAmount: Boolean = false
     ): CreatedTransaction {
+        val (unsignedTx, created) = sign(toAddress, amount, feeRate, strategy, rbfEnabled, subtractFeeFromAmount)
+
+        // Reserve UTXOs, mark keys used, and persist PENDING tx so a subsequent
+        // create*() call in the same process doesn't re-select the same UTXOs
+        // or hand out the same change address.
+        recordOutgoingTransaction(unsignedTx, created.transaction)
+        return created
+    }
+
+    /**
+     * Create, sign and [broadcast] a transaction, and record the spend unless the
+     * failure proves that the network did not take it. When that is not clear, the
+     * spend is recorded, so that its coins are not spent again.
+     */
+    internal suspend fun send(
+        toAddress: String,
+        amount: Long,
+        feeRate: Long,
+        strategy: SelectionStrategy,
+        rbfEnabled: Boolean,
+        subtractFeeFromAmount: Boolean,
+        broadcast: suspend (rawTxHex: String) -> Result<String>
+    ): Result<String> {
+        val (unsignedTx, created) = sign(toAddress, amount, feeRate, strategy, rbfEnabled, subtractFeeFromAmount)
+        val result = broadcast(ByteVector(created.rawTx).toHex())
+        if (result.exceptionOrNull()?.provesNotBroadcast() == true) return result
+
+        // The network may have it now: a failed or cancelled record must not hide the
+        // outcome of the broadcast from the caller.
+        withContext(NonCancellable) {
+            try {
+                // A poll may already have recorded it from the mempool: that record stands.
+                if (!transactionStorage.exists(created.txId)) {
+                    recordOutgoingTransaction(unsignedTx, created.transaction)
+                }
+            } catch (e: Exception) {
+                log.e(e) { "Could not record ${created.txId} after its broadcast" }
+            }
+        }
+        return result
+    }
+
+    /** Select coins, build and sign, without a change to the wallet's state. */
+    private suspend fun sign(
+        toAddress: String,
+        amount: Long,
+        feeRate: Long,
+        strategy: SelectionStrategy,
+        rbfEnabled: Boolean,
+        subtractFeeFromAmount: Boolean
+    ): Pair<UnsignedTransaction, CreatedTransaction> {
         val destinationScriptType = parseDestinationScriptType(toAddress)
         validateOutgoing(amount, feeRate, destinationScriptType, subtractFeeFromAmount)
 
@@ -403,15 +480,10 @@ class TransactionCreator(
 
         verifyConsensusValidity(unsignedTx, signedTx)
 
-        // Reserve UTXOs, mark keys used, and persist PENDING tx so a subsequent
-        // create*() call in the same process doesn't re-select the same UTXOs
-        // or hand out the same change address.
-        recordOutgoingTransaction(unsignedTx, signedTx)
-
         // Serialize
         val rawTx = Transaction.write(signedTx)
 
-        return CreatedTransaction(
+        return unsignedTx to CreatedTransaction(
             transaction = signedTx,
             txId = signedTx.txid.toString(),
             rawTx = rawTx,

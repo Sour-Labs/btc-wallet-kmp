@@ -288,7 +288,14 @@ result.onSuccess { txId ->
 }
 ```
 
+A failed `send` that the explorer rejected changes nothing in the wallet, so you can retry
+it. After a timeout, a dropped connection or a 5xx the payment may still go through: the
+wallet then shows it as pending, and a retry would pay a second time from other coins.
+
 ### Creating Transactions Without Broadcasting
+
+`createTransaction` and `createSweepTransaction` record the spend at once, before you
+broadcast: the coins leave the balance and the transaction shows as pending.
 
 ```kotlin
 // Create a signed transaction without broadcasting

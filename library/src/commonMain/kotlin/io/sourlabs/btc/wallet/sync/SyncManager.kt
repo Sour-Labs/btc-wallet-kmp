@@ -2,6 +2,8 @@ package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.http.HttpStatusCode
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -42,6 +44,31 @@ private const val INCREMENTAL_FAILURE_TOLERANCE = 2
 private const val UNREAD_TX_COUNT = -1
 
 private val log = Logger.withTag("SyncManager")
+
+/** A broadcast with no explorer client to send it through: nothing left the device. */
+internal class NoExplorerClientException : Exception("API not initialized")
+
+// Rejections by Bitcoin Core which say that the network has the transaction already.
+private val ALREADY_BROADCAST = listOf(
+    "txn-already-in-mempool",
+    "txn-already-known",
+    "txn-same-nonwitness-data-in-mempool",
+    "already in block chain",
+    "already in utxo set",
+)
+
+/**
+ * Whether this failure of [SyncManager.broadcastTransaction] is proof that the network
+ * did not take the transaction: there was no client, or the explorer refused it with a
+ * 4xx. Any other failure, such as a timeout, a dropped connection or a 5xx, can come
+ * after the explorer passed the transaction on.
+ */
+internal fun Throwable.provesNotBroadcast(): Boolean = when (this) {
+    is NoExplorerClientException -> true
+    is ClientRequestException ->
+        response.status != HttpStatusCode.RequestTimeout && ALREADY_BROADCAST.none { it in message }
+    else -> false
+}
 
 /**
  * Manages wallet synchronization with the blockchain.
@@ -373,7 +400,7 @@ class SyncManager internal constructor(
             val currentApi = api
             if (currentApi == null) {
                 log.w { "broadcastTransaction: API not initialized" }
-                return Result.failure(Exception("API not initialized"))
+                return Result.failure(NoExplorerClientException())
             }
             log.i { "Broadcasting transaction (${rawTxHex.length / 2} bytes)" }
             val txId = currentApi.broadcastTransaction(rawTxHex)
