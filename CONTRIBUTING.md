@@ -43,6 +43,52 @@ Linux:
 ./library/build/bin/linuxX64/debugTest/test.kexe
 ```
 
+### Public API Check
+
+CI also runs `./gradlew checkLegacyAbi`, which fails when the public API differs
+from the dump in `library/api/jvm/library.api`. If you meant to change the API,
+run `./gradlew updateLegacyAbi` and commit the new dump with your change. CI checks
+your branch merged with `main`, so if it reports a line that you did not touch,
+merge `main` and update the dump again.
+
+Read the dump's diff, and call out in `CHANGELOG.md` each change that breaks users:
+
+- A removed or changed line usually does. The exception is a constructor line that
+  ends in `DefaultConstructorMarker` when no user can call that constructor: it is a
+  `private constructor`, as in `BitcoinKit` and `HDWalletManager`, or the constructor
+  of a sealed class itself, as in `PsbtException` and `DescriptorException`. The
+  subclasses of a sealed class can have public constructors, which users do call.
+- An added line can too. A new abstract method on a public interface, such as
+  `TransactionStorage`, breaks every class that implements it. A new enum entry or
+  sealed subclass breaks a caller's exhaustive `when`.
+
+The dump holds JVM signatures, not Kotlin ones, so the check passes when only one of
+these changes. Look for them in review. The list has the likely cases, not all:
+
+- The return type of a `suspend fun`, which is most of `BitcoinKit` and the storage
+  interfaces. The dump shows `Object` for all of them.
+- A parameter's name, or the order of parameters of the same type, such as
+  `amount` and `feeRate`. A rename breaks callers that use named arguments. A swap
+  makes positional callers send the wrong value.
+- Nullability (`String` to `String?`) or a type argument (`List<Int>` to `List<Long>`).
+- A property turned into its getter function, or back: `val purpose` and
+  `fun getPurpose()` have the same dump line, but callers of `.purpose` stop compiling.
+- `sealed` on an interface, such as `SyncMode`. Without it, a caller's exhaustive
+  `when` stops compiling. With it added, users can no longer implement the interface.
+- The value of a `const val`, such as `SyncConfig.MempoolSpace.DEFAULT_MAINNET_URL`.
+  Callers keep the old value until they compile again.
+- A public declaration in `androidMain`, `iosMain` or `linuxMain`. There is none
+  today: keep the public API in `commonMain`.
+- `PsbtException.KeyOriginMismatch` and `PsbtException.MissingKeyOrigin`, which the
+  check leaves out because the secret scan takes their dump lines for API keys.
+
+The secret scan is [gitleaks](https://github.com/gitleaks/gitleaks) with its default
+rules. It is not part of this repository's CI, so run `gitleaks dir library/api`
+after you update the dump. If it flags a class name that is not a secret, add the
+class to `filters` in `library/build.gradle.kts`, update the dump, and add the class
+to the list above. Write a nested class with a dot (`PsbtException.MissingKeyOrigin`):
+the `$` form compiles but matches nothing.
+
 ## Pull Request Workflow
 
 1. **Open an issue first** for non-trivial changes (new features, API changes,

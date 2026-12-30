@@ -1,0 +1,1742 @@
+public final class io/sourlabs/btc/wallet/api/BitcoinKit {
+	public static final field Companion Lio/sourlabs/btc/wallet/api/BitcoinKit$Companion;
+	public synthetic fun <init> (Lio/sourlabs/btc/wallet/keys/HDWalletManager;Lio/sourlabs/btc/wallet/keys/PublicKeyManager;Lio/sourlabs/btc/wallet/keys/AddressConverter;Lio/sourlabs/btc/wallet/utxo/UnspentOutputProvider;Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Lio/sourlabs/btc/wallet/transactions/PsbtCreator;Lio/sourlabs/btc/wallet/transactions/PsbtFinalizer;Lio/sourlabs/btc/wallet/sync/SyncManager;Lio/sourlabs/btc/wallet/storage/WalletStorage;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun broadcastSigned-gIAlu-s (Lio/sourlabs/btc/wallet/transactions/SignedTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun broadcastTransaction-gIAlu-s (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun buildPsbt (Ljava/lang/String;JJZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun buildPsbt$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JJZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun clearData (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun createSweepTransaction (Ljava/lang/String;JZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun createSweepTransaction$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun createTransaction (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun createTransaction$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun finalizeSigned (Lio/sourlabs/btc/wallet/transactions/PsbtDraft;Ljava/lang/String;)Lio/sourlabs/btc/wallet/transactions/SignedTransaction;
+	public final fun finalizeSigned (Lio/sourlabs/btc/wallet/transactions/PsbtDraft;[B)Lio/sourlabs/btc/wallet/transactions/SignedTransaction;
+	public final fun firstReceiveAddress (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBalance (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getCurrentBlockHeight (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
+	public final fun getLastBlockInfo (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getRecommendedFees (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getSpendableOutputs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getSyncState ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getUnspentOutputs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun isWatchOnly ()Z
+	public final fun maximumSpendableValue (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun parseAddress (Ljava/lang/String;)Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;
+	public final fun receiveAddress (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun refresh (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun send-bMdYcbs (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun send-bMdYcbs$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun sendInfo (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun sendInfo$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun start (Lio/sourlabs/btc/wallet/models/SyncMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Lio/sourlabs/btc/wallet/models/SyncMode;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun transactions (Lio/sourlabs/btc/wallet/models/TransactionType;Ljava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun transactions$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Lio/sourlabs/btc/wallet/models/TransactionType;Ljava/lang/Integer;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun usedAddresses (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun validateAddress (Ljava/lang/String;)Z
+}
+
+public final class io/sourlabs/btc/wallet/api/BitcoinKit$Builder {
+	public fun <init> (Lio/sourlabs/btc/wallet/core/WalletConfig;)V
+	public final fun addFallbackSyncConfig (Lio/sourlabs/btc/wallet/core/SyncConfig;)Lio/sourlabs/btc/wallet/api/BitcoinKit$Builder;
+	public final fun build ()Lio/sourlabs/btc/wallet/api/BitcoinKit;
+	public final fun scope (Lkotlinx/coroutines/CoroutineScope;)Lio/sourlabs/btc/wallet/api/BitcoinKit$Builder;
+	public final fun storage (Lio/sourlabs/btc/wallet/storage/WalletStorage;)Lio/sourlabs/btc/wallet/api/BitcoinKit$Builder;
+	public final fun syncConfig (Lio/sourlabs/btc/wallet/core/SyncConfig;)Lio/sourlabs/btc/wallet/api/BitcoinKit$Builder;
+}
+
+public final class io/sourlabs/btc/wallet/api/BitcoinKit$Companion {
+	public final fun builder (Lio/sourlabs/btc/wallet/core/WalletConfig;)Lio/sourlabs/btc/wallet/api/BitcoinKit$Builder;
+	public final fun scanWallet (Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;Lio/sourlabs/btc/wallet/core/SyncConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun scanWallet$default (Lio/sourlabs/btc/wallet/api/BitcoinKit$Companion;Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;Lio/sourlabs/btc/wallet/core/SyncConfig;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/api/BroadcastException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public abstract class io/sourlabs/btc/wallet/api/DescriptorException : io/sourlabs/btc/wallet/api/WalletException {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/DescriptorException$InvalidChecksum : io/sourlabs/btc/wallet/api/DescriptorException {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/DescriptorException$Malformed : io/sourlabs/btc/wallet/api/DescriptorException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/DescriptorException$Unsupported : io/sourlabs/btc/wallet/api/DescriptorException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/InvalidAddressException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAddress ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/InvalidAmountException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract class io/sourlabs/btc/wallet/api/PsbtException : io/sourlabs/btc/wallet/api/WalletException {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$MultisigNotSupported : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$OtherWallet : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> ()V
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$ParentTransactionMismatch : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getTxId ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$ParentTransactionUnavailable : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getTxId ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$SignatureInvalid : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> (Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;)V
+	public final fun getPart ()Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part : java/lang/Enum {
+	public static final field INPUTS Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+	public static final field LOCK_TIME Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+	public static final field OUTPUTS Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+	public static final field VERSION Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+	public static fun values ()[Lio/sourlabs/btc/wallet/api/PsbtException$SignedTransactionMismatch$Part;
+}
+
+public final class io/sourlabs/btc/wallet/api/PsbtException$UnrecognizedSignedData : io/sourlabs/btc/wallet/api/PsbtException {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/ScanException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/SendParams {
+	public fun <init> (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZ)V
+	public synthetic fun <init> (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZ)Lio/sourlabs/btc/wallet/api/SendParams;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/api/SendParams;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZILjava/lang/Object;)Lio/sourlabs/btc/wallet/api/SendParams;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getFeeRate ()J
+	public final fun getRbfEnabled ()Z
+	public final fun getStrategy ()Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public final fun getSubtractFeeFromAmount ()Z
+	public final fun getToAddress ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/SigningException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/SyncException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public class io/sourlabs/btc/wallet/api/WalletException : java/lang/Exception {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/WalletInitializationException : io/sourlabs/btc/wallet/api/WalletException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public abstract class io/sourlabs/btc/wallet/core/SyncConfig {
+	public static final field Companion Lio/sourlabs/btc/wallet/core/SyncConfig$Companion;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$BlockStream : io/sourlabs/btc/wallet/core/SyncConfig {
+	public static final field Companion Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Companion;
+	public static final field DEFAULT_MAINNET_URL Ljava/lang/String;
+	public static final field DEFAULT_SIGNET_URL Ljava/lang/String;
+	public static final field DEFAULT_TESTNET_URL Ljava/lang/String;
+	public static final field ENTERPRISE_MAINNET_URL Ljava/lang/String;
+	public static final field ENTERPRISE_TESTNET_URL Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;JLio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;)V
+	public synthetic fun <init> (Ljava/lang/String;JLio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;
+	public final fun copy (Ljava/lang/String;JLio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;Ljava/lang/String;JLio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuth ()Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;
+	public final fun getBaseUrl ()Ljava/lang/String;
+	public final fun getPollingIntervalMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth {
+	public static final field Companion Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth$Companion;
+	public static final field DEFAULT_TOKEN_URL Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClientId ()Ljava/lang/String;
+	public final fun getClientSecret ()Ljava/lang/String;
+	public final fun getTokenUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Auth$Companion {
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Companion {
+	public final fun enterprise (Lio/sourlabs/btc/wallet/models/Network;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;
+	public static synthetic fun enterprise$default (Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream$Companion;Lio/sourlabs/btc/wallet/models/Network;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;
+	public final fun forNetwork (Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$Companion {
+	public final fun defaultForNetwork (Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/core/SyncConfig;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$CustomApi : io/sourlabs/btc/wallet/core/SyncConfig {
+	public fun <init> (Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lio/sourlabs/btc/wallet/core/SyncConfig$CustomApi;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/SyncConfig$CustomApi;Ljava/lang/String;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/SyncConfig$CustomApi;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseUrl ()Ljava/lang/String;
+	public final fun getPollingIntervalMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace : io/sourlabs/btc/wallet/core/SyncConfig {
+	public static final field Companion Lio/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace$Companion;
+	public static final field DEFAULT_MAINNET_URL Ljava/lang/String;
+	public static final field DEFAULT_SIGNET_URL Ljava/lang/String;
+	public static final field DEFAULT_TESTNET4_URL Ljava/lang/String;
+	public static final field DEFAULT_TESTNET_URL Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lio/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace;Ljava/lang/String;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseUrl ()Ljava/lang/String;
+	public final fun getPollingIntervalMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace$Companion {
+	public final fun forNetwork (Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/core/SyncConfig$MempoolSpace;
+}
+
+public abstract class io/sourlabs/btc/wallet/core/WalletConfig {
+	public abstract fun getAccount ()I
+	public abstract fun getConfirmationsThreshold ()I
+	public abstract fun getGapLimit ()I
+	public abstract fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public abstract fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun isWatchOnly ()Z
+	public final fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/core/WalletConfig$FromExtendedPrivateKey : io/sourlabs/btc/wallet/core/WalletConfig {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)Lio/sourlabs/btc/wallet/core/WalletConfig$FromExtendedPrivateKey;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/WalletConfig$FromExtendedPrivateKey;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/WalletConfig$FromExtendedPrivateKey;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAccount ()I
+	public final fun getAccountExtendedPrivateKey ()Ljava/lang/String;
+	public fun getConfirmationsThreshold ()I
+	public fun getGapLimit ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+}
+
+public final class io/sourlabs/btc/wallet/core/WalletConfig$FromMnemonic : io/sourlabs/btc/wallet/core/WalletConfig {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component4 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)Lio/sourlabs/btc/wallet/core/WalletConfig$FromMnemonic;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/WalletConfig$FromMnemonic;Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/WalletConfig$FromMnemonic;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAccount ()I
+	public fun getConfirmationsThreshold ()I
+	public fun getGapLimit ()I
+	public final fun getMnemonic ()Ljava/util/List;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getPassphrase ()Ljava/lang/String;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+}
+
+public final class io/sourlabs/btc/wallet/core/WalletConfig$FromSeed : io/sourlabs/btc/wallet/core/WalletConfig {
+	public fun <init> ([BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)V
+	public synthetic fun <init> ([BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()[B
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun copy ([BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)Lio/sourlabs/btc/wallet/core/WalletConfig$FromSeed;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/WalletConfig$FromSeed;[BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/WalletConfig$FromSeed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAccount ()I
+	public fun getConfirmationsThreshold ()I
+	public fun getGapLimit ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getSeed ()[B
+	public fun hashCode ()I
+}
+
+public final class io/sourlabs/btc/wallet/core/WalletConfig$WatchOnly : io/sourlabs/btc/wallet/core/WalletConfig {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;III)Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnly;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnly;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IIIILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAccount ()I
+	public fun getConfirmationsThreshold ()I
+	public final fun getExtendedPublicKey ()Ljava/lang/String;
+	public fun getGapLimit ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+}
+
+public final class io/sourlabs/btc/wallet/core/WalletConfig$WatchOnlyDescriptor : io/sourlabs/btc/wallet/core/WalletConfig {
+	public fun <init> (Ljava/lang/String;II)V
+	public synthetic fun <init> (Ljava/lang/String;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun copy (Ljava/lang/String;II)Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnlyDescriptor;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnlyDescriptor;Ljava/lang/String;IIILjava/lang/Object;)Lio/sourlabs/btc/wallet/core/WalletConfig$WatchOnlyDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAccount ()I
+	public fun getConfirmationsThreshold ()I
+	public final fun getDescriptor ()Ljava/lang/String;
+	public fun getGapLimit ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getParsedDescriptor ()Lio/sourlabs/btc/wallet/descriptors/Descriptor;
+	public final fun getParsedOutputDescriptor ()Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+}
+
+public abstract class io/sourlabs/btc/wallet/descriptors/Descriptor {
+	public static final field Companion Lio/sourlabs/btc/wallet/descriptors/Descriptor$Companion;
+	public final fun getAccount ()I
+	public abstract fun getExtendedPublicKey ()Ljava/lang/String;
+	public abstract fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public abstract fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public abstract fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$Companion {
+	public final fun parse (Ljava/lang/String;)Lio/sourlabs/btc/wallet/descriptors/Descriptor;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin {
+	public fun <init> ([BLjava/util/List;)V
+	public final fun component1 ()[B
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy ([BLjava/util/List;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;[BLjava/util/List;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFingerprint ()[B
+	public final fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$PathStep {
+	public fun <init> (JZ)V
+	public final fun component1 ()J
+	public final fun component2 ()Z
+	public final fun copy (JZ)Lio/sourlabs/btc/wallet/descriptors/Descriptor$PathStep;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$PathStep;JZILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$PathStep;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHardened ()Z
+	public final fun getIndex ()J
+	public fun hashCode ()I
+	public final fun indexUnhardened ()J
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$Pkh : io/sourlabs/btc/wallet/descriptors/Descriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Pkh;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$Pkh;Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Pkh;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getExtendedPublicKey ()Ljava/lang/String;
+	public fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$ShWpkh : io/sourlabs/btc/wallet/descriptors/Descriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$ShWpkh;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$ShWpkh;Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$ShWpkh;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getExtendedPublicKey ()Ljava/lang/String;
+	public fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$Tr : io/sourlabs/btc/wallet/descriptors/Descriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Tr;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$Tr;Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Tr;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getExtendedPublicKey ()Ljava/lang/String;
+	public fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/Descriptor$Wpkh : io/sourlabs/btc/wallet/descriptors/Descriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Wpkh;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/Descriptor$Wpkh;Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Network;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/Descriptor$Wpkh;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getExtendedPublicKey ()Ljava/lang/String;
+	public fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/MultisigAddressDeriver {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/descriptors/MultisigAddressDeriver;
+	public final fun derive (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;ZI)Ljava/lang/String;
+}
+
+public abstract class io/sourlabs/btc/wallet/descriptors/MultisigDescriptor {
+	public static final field Companion Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Companion;
+	public final fun getAccount ()I
+	public abstract fun getKeys ()Ljava/util/List;
+	public abstract fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public abstract fun getSorted ()Z
+	public abstract fun getThreshold ()I
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Companion {
+	public final fun parse (Ljava/lang/String;)Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Key {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;)Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Key;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Key;Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;Ljava/lang/String;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$Key;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExtendedPublicKey ()Ljava/lang/String;
+	public final fun getKeyOrigin ()Lio/sourlabs/btc/wallet/descriptors/Descriptor$KeyOrigin;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/MultisigDescriptor$WshSortedMulti : io/sourlabs/btc/wallet/descriptors/MultisigDescriptor {
+	public fun <init> (ILjava/util/List;Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun copy (ILjava/util/List;Lio/sourlabs/btc/wallet/models/Network;)Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$WshSortedMulti;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$WshSortedMulti;ILjava/util/List;Lio/sourlabs/btc/wallet/models/Network;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor$WshSortedMulti;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKeys ()Ljava/util/List;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getSorted ()Z
+	public fun getThreshold ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/sourlabs/btc/wallet/descriptors/OutputDescriptor {
+	public static final field Companion Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$Companion;
+	public abstract fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public abstract fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/OutputDescriptor$Companion {
+	public final fun parse (Ljava/lang/String;)Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/OutputDescriptor$Multisig : io/sourlabs/btc/wallet/descriptors/OutputDescriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;)Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$Multisig;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$Multisig;Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$Multisig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescriptor ()Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/OutputDescriptor$SingleKey : io/sourlabs/btc/wallet/descriptors/OutputDescriptor {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/Descriptor;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/descriptors/Descriptor;
+	public final fun copy (Lio/sourlabs/btc/wallet/descriptors/Descriptor;)Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$SingleKey;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$SingleKey;Lio/sourlabs/btc/wallet/descriptors/Descriptor;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor$SingleKey;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescriptor ()Lio/sourlabs/btc/wallet/descriptors/Descriptor;
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/descriptors/WalletDescriptorExport {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/descriptors/WalletDescriptorExport;
+	public final fun outputDescriptor (Lio/sourlabs/btc/wallet/core/WalletConfig;)Ljava/lang/String;
+}
+
+public class io/sourlabs/btc/wallet/keys/AddressConverter {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/Network;)V
+	public final fun addressToScriptPubKey (Ljava/lang/String;)[B
+	public fun createScriptPubKey (Lfr/acinq/bitcoin/PublicKey;Lio/sourlabs/btc/wallet/models/ScriptType;)[B
+	public fun createScriptPubKey (Lio/sourlabs/btc/wallet/models/WalletPublicKey;)[B
+	public final fun getAddressPrefix (Lio/sourlabs/btc/wallet/models/Purpose;)Ljava/lang/String;
+	public final fun isValidAddress (Ljava/lang/String;)Z
+	public final fun parseAddress (Ljava/lang/String;)Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;
+	public final fun toAddress (Lfr/acinq/bitcoin/PublicKey;Lio/sourlabs/btc/wallet/models/ScriptType;)Ljava/lang/String;
+	public final fun toAddress (Lio/sourlabs/btc/wallet/models/WalletPublicKey;)Ljava/lang/String;
+	public final fun toP2PKHAddress (Lfr/acinq/bitcoin/PublicKey;)Ljava/lang/String;
+	public final fun toP2SHP2WPKHAddress (Lfr/acinq/bitcoin/PublicKey;)Ljava/lang/String;
+	public final fun toP2TRAddress (Lfr/acinq/bitcoin/PublicKey;)Ljava/lang/String;
+	public final fun toP2WPKHAddress (Lfr/acinq/bitcoin/PublicKey;)Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/ScriptType;[B)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public final fun component3 ()[B
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/ScriptType;[B)Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/ScriptType;[BILjava/lang/Object;)Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAddress ()Ljava/lang/String;
+	public final fun getScriptPubKey ()[B
+	public final fun getScriptType ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/keys/HDWalletManager {
+	public static final field Companion Lio/sourlabs/btc/wallet/keys/HDWalletManager$Companion;
+	public synthetic fun <init> (Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPrivateKey;Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPublicKey;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun derivePrivateKey (ZI)Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPrivateKey;
+	public final fun derivePublicKey (ZI)Lfr/acinq/bitcoin/PublicKey;
+	public final fun getAccount ()I
+	public final fun getAccountXpub ()Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPublicKey;
+	public final fun getDerivationPath (ZI)Ljava/lang/String;
+	public final fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun isWatchOnly ()Z
+}
+
+public final class io/sourlabs/btc/wallet/keys/HDWalletManager$Companion {
+	public final fun fromConfig (Lio/sourlabs/btc/wallet/core/WalletConfig;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromDescriptor (Lio/sourlabs/btc/wallet/descriptors/Descriptor;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromDescriptor (Ljava/lang/String;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromExtendedPrivateKey (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;I)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public static synthetic fun fromExtendedPrivateKey$default (Lio/sourlabs/btc/wallet/keys/HDWalletManager$Companion;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IILjava/lang/Object;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromExtendedPublicKey (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;I)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public static synthetic fun fromExtendedPublicKey$default (Lio/sourlabs/btc/wallet/keys/HDWalletManager$Companion;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IILjava/lang/Object;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromMnemonic (Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;I)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public static synthetic fun fromMnemonic$default (Lio/sourlabs/btc/wallet/keys/HDWalletManager$Companion;Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IILjava/lang/Object;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromOutputDescriptor (Lio/sourlabs/btc/wallet/descriptors/OutputDescriptor;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public final fun fromSeed ([BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;I)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+	public static synthetic fun fromSeed$default (Lio/sourlabs/btc/wallet/keys/HDWalletManager$Companion;[BLio/sourlabs/btc/wallet/models/Purpose;Lio/sourlabs/btc/wallet/models/Network;IILjava/lang/Object;)Lio/sourlabs/btc/wallet/keys/HDWalletManager;
+}
+
+public final class io/sourlabs/btc/wallet/keys/HdWalletKeySource : io/sourlabs/btc/wallet/keys/WalletKeySource {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/HDWalletManager;)V
+	public fun deriveKey (ZI)Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public fun getAccount ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/keys/KeyDerivation {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/keys/KeyDerivation;
+	public final fun derivePrivateKeyAtPath ([BLfr/acinq/bitcoin/KeyPath;)Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPrivateKey;
+	public final fun derivePrivateKeyAtPath ([BLjava/lang/String;)Lfr/acinq/bitcoin/DeterministicWallet$ExtendedPrivateKey;
+}
+
+public final class io/sourlabs/btc/wallet/keys/MultisigKeySource : io/sourlabs/btc/wallet/keys/WalletKeySource {
+	public fun <init> (Lio/sourlabs/btc/wallet/descriptors/MultisigDescriptor;)V
+	public fun deriveKey (ZI)Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public fun getAccount ()I
+	public fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/keys/PublicKeyManager {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/WalletKeySource;Lio/sourlabs/btc/wallet/storage/PublicKeyStorage;I)V
+	public synthetic fun <init> (Lio/sourlabs/btc/wallet/keys/WalletKeySource;Lio/sourlabs/btc/wallet/storage/PublicKeyStorage;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun deriveKeysUpTo (IZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun externalKeyAt (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun findByPath (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun findByPublicKeyHash ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getAllPublicKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getChangePublicKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getExternalPublicKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getInternalPublicKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getReceivePublicKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun initialize (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun markAsUsed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordSyncState (Ljava/lang/String;IILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun unusedKeyCount (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/keys/SeedManager {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/keys/SeedManager;
+	public final fun generateMnemonicCode (Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;)Ljava/util/List;
+	public static synthetic fun generateMnemonicCode$default (Lio/sourlabs/btc/wallet/keys/SeedManager;Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;ILjava/lang/Object;)Ljava/util/List;
+	public final fun getWordlist ()Ljava/util/List;
+	public final fun toSeed (Ljava/util/List;Ljava/lang/String;)[B
+	public static synthetic fun toSeed$default (Lio/sourlabs/btc/wallet/keys/SeedManager;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)[B
+	public final fun validate (Ljava/util/List;Ljava/util/List;)V
+	public static synthetic fun validate$default (Lio/sourlabs/btc/wallet/keys/SeedManager;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)V
+}
+
+public final class io/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize : java/lang/Enum {
+	public static final field High Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public static final field Low Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public static final field Max Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public static final field Medium Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public static final field Min Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public final fun getChecksumLength ()I
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getEntropyLength ()I
+	public final fun getTotalLength ()I
+	public final fun getWordCount ()I
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+	public static fun values ()[Lio/sourlabs/btc/wallet/keys/SeedManager$MnemonicSize;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/keys/WalletKeySource {
+	public abstract fun deriveKey (ZI)Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public abstract fun getAccount ()I
+	public abstract fun getNetwork ()Lio/sourlabs/btc/wallet/models/Network;
+	public abstract fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/models/BalanceInfo {
+	public static final field Companion Lio/sourlabs/btc/wallet/models/BalanceInfo$Companion;
+	public fun <init> (JJJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (JJJ)Lio/sourlabs/btc/wallet/models/BalanceInfo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/BalanceInfo;JJJILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/BalanceInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLocked ()J
+	public final fun getSpendable ()J
+	public final fun getTotal ()J
+	public final fun getUnconfirmed ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/BalanceInfo$Companion {
+	public final fun getZERO ()Lio/sourlabs/btc/wallet/models/BalanceInfo;
+}
+
+public final class io/sourlabs/btc/wallet/models/BlockInfo {
+	public fun <init> (ILjava/lang/String;J)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy (ILjava/lang/String;J)Lio/sourlabs/btc/wallet/models/BlockInfo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/BlockInfo;ILjava/lang/String;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/BlockInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHash ()Ljava/lang/String;
+	public final fun getHeight ()I
+	public final fun getTimestamp ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/Network : java/lang/Enum {
+	public static final field Companion Lio/sourlabs/btc/wallet/models/Network$Companion;
+	public static final field MAINNET Lio/sourlabs/btc/wallet/models/Network;
+	public static final field REGTEST Lio/sourlabs/btc/wallet/models/Network;
+	public static final field SIGNET Lio/sourlabs/btc/wallet/models/Network;
+	public static final field TESTNET Lio/sourlabs/btc/wallet/models/Network;
+	public static final field TESTNET4 Lio/sourlabs/btc/wallet/models/Network;
+	public final fun getCoinType ()I
+	public final fun getDisplayName ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun toChain ()Lfr/acinq/bitcoin/Chain;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/models/Network;
+	public static fun values ()[Lio/sourlabs/btc/wallet/models/Network;
+}
+
+public final class io/sourlabs/btc/wallet/models/Network$Companion {
+	public final fun fromChain (Lfr/acinq/bitcoin/Chain;)Lio/sourlabs/btc/wallet/models/Network;
+}
+
+public final class io/sourlabs/btc/wallet/models/Purpose : java/lang/Enum {
+	public static final field BIP44 Lio/sourlabs/btc/wallet/models/Purpose;
+	public static final field BIP49 Lio/sourlabs/btc/wallet/models/Purpose;
+	public static final field BIP84 Lio/sourlabs/btc/wallet/models/Purpose;
+	public static final field BIP86 Lio/sourlabs/btc/wallet/models/Purpose;
+	public static final field Companion Lio/sourlabs/btc/wallet/models/Purpose$Companion;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()I
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/models/Purpose;
+	public static fun values ()[Lio/sourlabs/btc/wallet/models/Purpose;
+}
+
+public final class io/sourlabs/btc/wallet/models/Purpose$Companion {
+	public final fun fromValue (I)Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getAllPurposes ()Ljava/util/List;
+}
+
+public final class io/sourlabs/btc/wallet/models/ScriptType : java/lang/Enum {
+	public static final field Companion Lio/sourlabs/btc/wallet/models/ScriptType$Companion;
+	public static final field P2PKH Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static final field P2SH Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static final field P2SH_P2WPKH Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static final field P2TR Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static final field P2WPKH Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static final field P2WSH Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/models/ScriptType;
+	public static fun values ()[Lio/sourlabs/btc/wallet/models/ScriptType;
+}
+
+public final class io/sourlabs/btc/wallet/models/ScriptType$Companion {
+	public final fun fromPurpose (Lio/sourlabs/btc/wallet/models/Purpose;)Lio/sourlabs/btc/wallet/models/ScriptType;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/models/SyncMode {
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncMode$Continuous : io/sourlabs/btc/wallet/models/SyncMode {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/models/SyncMode$Continuous;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncMode$IncrementalOnly : io/sourlabs/btc/wallet/models/SyncMode {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/models/SyncMode$IncrementalOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncMode$OneShot : io/sourlabs/btc/wallet/models/SyncMode {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/models/SyncMode$OneShot;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/sourlabs/btc/wallet/models/SyncState {
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncState$Error : io/sourlabs/btc/wallet/models/SyncState {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Throwable;)Lio/sourlabs/btc/wallet/models/SyncState$Error;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/SyncState$Error;Ljava/lang/String;Ljava/lang/Throwable;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/SyncState$Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncState$NotSynced : io/sourlabs/btc/wallet/models/SyncState {
+	public static final field INSTANCE Lio/sourlabs/btc/wallet/models/SyncState$NotSynced;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncState$Synced : io/sourlabs/btc/wallet/models/SyncState {
+	public fun <init> (JLjava/util/List;)V
+	public synthetic fun <init> (JLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (JLjava/util/List;)Lio/sourlabs/btc/wallet/models/SyncState$Synced;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/SyncState$Synced;JLjava/util/List;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/SyncState$Synced;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailedAddresses ()I
+	public final fun getLastSyncTime ()J
+	public final fun getUsedFallback ()Z
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncState$Syncing : io/sourlabs/btc/wallet/models/SyncState {
+	public fun <init> (DLjava/lang/String;)V
+	public synthetic fun <init> (DLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()D
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (DLjava/lang/String;)Lio/sourlabs/btc/wallet/models/SyncState$Syncing;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/SyncState$Syncing;DLjava/lang/String;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/SyncState$Syncing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getProgress ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/SyncState$Warning {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;I)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Throwable;
+	public final fun component4 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;I)Lio/sourlabs/btc/wallet/models/SyncState$Warning;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/SyncState$Warning;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;IILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/SyncState$Warning;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getConfigName ()Ljava/lang/String;
+	public final fun getFailedAddresses ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/TransactionStatus : java/lang/Enum {
+	public static final field CONFIRMED Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static final field FAILED Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static final field INVALID Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static final field PENDING Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static final field RELAYED Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public static fun values ()[Lio/sourlabs/btc/wallet/models/TransactionStatus;
+}
+
+public final class io/sourlabs/btc/wallet/models/TransactionType : java/lang/Enum {
+	public static final field INCOMING Lio/sourlabs/btc/wallet/models/TransactionType;
+	public static final field OUTGOING Lio/sourlabs/btc/wallet/models/TransactionType;
+	public static final field SELF Lio/sourlabs/btc/wallet/models/TransactionType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/models/TransactionType;
+	public static fun values ()[Lio/sourlabs/btc/wallet/models/TransactionType;
+}
+
+public final class io/sourlabs/btc/wallet/models/UnspentOutput {
+	public static final field Companion Lio/sourlabs/btc/wallet/models/UnspentOutput$Companion;
+	public fun <init> (Lfr/acinq/bitcoin/ByteVector32;IJ[BLio/sourlabs/btc/wallet/models/ScriptType;Ljava/lang/String;Ljava/lang/Integer;Z)V
+	public synthetic fun <init> (Lfr/acinq/bitcoin/ByteVector32;IJ[BLio/sourlabs/btc/wallet/models/ScriptType;Ljava/lang/String;Ljava/lang/Integer;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lfr/acinq/bitcoin/ByteVector32;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()[B
+	public final fun component5 ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/Integer;
+	public final fun component8 ()Z
+	public final fun copy (Lfr/acinq/bitcoin/ByteVector32;IJ[BLio/sourlabs/btc/wallet/models/ScriptType;Ljava/lang/String;Ljava/lang/Integer;Z)Lio/sourlabs/btc/wallet/models/UnspentOutput;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/UnspentOutput;Lfr/acinq/bitcoin/ByteVector32;IJ[BLio/sourlabs/btc/wallet/models/ScriptType;Ljava/lang/String;Ljava/lang/Integer;ZILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/UnspentOutput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockHeight ()Ljava/lang/Integer;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getOutputIndex ()I
+	public final fun getPublicKeyPath ()Ljava/lang/String;
+	public final fun getScriptPubKey ()[B
+	public final fun getScriptType ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public final fun getTransactionHash ()Lfr/acinq/bitcoin/ByteVector32;
+	public final fun getValue ()J
+	public fun hashCode ()I
+	public final fun isSpendable ()Z
+	public final fun toOutPoint ()Lfr/acinq/bitcoin/OutPoint;
+	public fun toString ()Ljava/lang/String;
+	public final fun toTxOut ()Lfr/acinq/bitcoin/TxOut;
+}
+
+public final class io/sourlabs/btc/wallet/models/UnspentOutput$Companion {
+}
+
+public final class io/sourlabs/btc/wallet/models/UnspentOutputKt {
+	public static final fun confirmations (Lio/sourlabs/btc/wallet/models/UnspentOutput;Ljava/lang/Integer;)I
+}
+
+public abstract class io/sourlabs/btc/wallet/models/WalletEvent {
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$BalanceUpdated : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/BalanceInfo;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/BalanceInfo;
+	public final fun copy (Lio/sourlabs/btc/wallet/models/BalanceInfo;)Lio/sourlabs/btc/wallet/models/WalletEvent$BalanceUpdated;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$BalanceUpdated;Lio/sourlabs/btc/wallet/models/BalanceInfo;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$BalanceUpdated;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBalance ()Lio/sourlabs/btc/wallet/models/BalanceInfo;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$NewBlock : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (ILjava/lang/String;J)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy (ILjava/lang/String;J)Lio/sourlabs/btc/wallet/models/WalletEvent$NewBlock;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$NewBlock;ILjava/lang/String;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$NewBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHash ()Ljava/lang/String;
+	public final fun getHeight ()I
+	public final fun getTimestamp ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$SyncStateChanged : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/SyncState;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/SyncState;
+	public final fun copy (Lio/sourlabs/btc/wallet/models/SyncState;)Lio/sourlabs/btc/wallet/models/WalletEvent$SyncStateChanged;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$SyncStateChanged;Lio/sourlabs/btc/wallet/models/SyncState;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$SyncStateChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getState ()Lio/sourlabs/btc/wallet/models/SyncState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$TransactionReceived : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/WalletTransaction;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public final fun copy (Lio/sourlabs/btc/wallet/models/WalletTransaction;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionReceived;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionReceived;Lio/sourlabs/btc/wallet/models/WalletTransaction;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionReceived;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTransaction ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$TransactionSent : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/WalletTransaction;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public final fun copy (Lio/sourlabs/btc/wallet/models/WalletTransaction;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionSent;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionSent;Lio/sourlabs/btc/wallet/models/WalletTransaction;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionSent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTransaction ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$TransactionStatusChanged : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionStatus;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionStatus;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionStatusChanged;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionStatusChanged;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionStatus;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionStatusChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNewStatus ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun getOldStatus ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun getTxId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletEvent$WalletError : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Throwable;)Lio/sourlabs/btc/wallet/models/WalletEvent$WalletError;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$WalletError;Ljava/lang/String;Ljava/lang/Throwable;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$WalletError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletPublicKey {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;IZILfr/acinq/bitcoin/PublicKey;[BZIILjava/lang/String;[BLio/sourlabs/btc/wallet/models/ScriptType;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;IZILfr/acinq/bitcoin/PublicKey;[BZIILjava/lang/String;[BLio/sourlabs/btc/wallet/models/ScriptType;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()I
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()[B
+	public final fun component13 ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component3 ()I
+	public final fun component4 ()Z
+	public final fun component5 ()I
+	public final fun component6 ()Lfr/acinq/bitcoin/PublicKey;
+	public final fun component7 ()[B
+	public final fun component8 ()Z
+	public final fun component9 ()I
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;IZILfr/acinq/bitcoin/PublicKey;[BZIILjava/lang/String;[BLio/sourlabs/btc/wallet/models/ScriptType;)Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletPublicKey;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/Purpose;IZILfr/acinq/bitcoin/PublicKey;[BZIILjava/lang/String;[BLio/sourlabs/btc/wallet/models/ScriptType;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAccount ()I
+	public final fun getIndex ()I
+	public final fun getLastSyncedChainTipTxid ()Ljava/lang/String;
+	public final fun getLastSyncedChainTxCount ()I
+	public final fun getLastSyncedMempoolTxCount ()I
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getPublicKey ()Lfr/acinq/bitcoin/PublicKey;
+	public final fun getPublicKeyHash ()[B
+	public final fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getScriptPubKey ()[B
+	public final fun getScriptType ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public final fun getScriptTypeOverride ()Lio/sourlabs/btc/wallet/models/ScriptType;
+	public fun hashCode ()I
+	public final fun isExternal ()Z
+	public final fun isUsed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/models/WalletTransaction {
+	public fun <init> (Ljava/lang/String;Lfr/acinq/bitcoin/Transaction;Ljava/lang/Integer;Ljava/lang/Long;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionType;JLjava/lang/Long;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lfr/acinq/bitcoin/Transaction;Ljava/lang/Integer;Ljava/lang/Long;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionType;JLjava/lang/Long;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lfr/acinq/bitcoin/Transaction;
+	public final fun component3 ()Ljava/lang/Integer;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun component5 ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun component6 ()Lio/sourlabs/btc/wallet/models/TransactionType;
+	public final fun component7 ()J
+	public final fun component8 ()Ljava/lang/Long;
+	public final fun component9 ()Z
+	public final fun confirmations (I)I
+	public final fun copy (Ljava/lang/String;Lfr/acinq/bitcoin/Transaction;Ljava/lang/Integer;Ljava/lang/Long;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionType;JLjava/lang/Long;Z)Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletTransaction;Ljava/lang/String;Lfr/acinq/bitcoin/Transaction;Ljava/lang/Integer;Ljava/lang/Long;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lio/sourlabs/btc/wallet/models/TransactionType;JLjava/lang/Long;ZILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getBlockHeight ()Ljava/lang/Integer;
+	public final fun getFee ()Ljava/lang/Long;
+	public final fun getFeeRate ()Ljava/lang/Double;
+	public final fun getLostBlock ()Z
+	public final fun getStatus ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun getTimestamp ()Ljava/lang/Long;
+	public final fun getTransaction ()Lfr/acinq/bitcoin/Transaction;
+	public final fun getTxId ()Ljava/lang/String;
+	public final fun getType ()Lio/sourlabs/btc/wallet/models/TransactionType;
+	public fun hashCode ()I
+	public final fun isConfirmed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/storage/BlockInfoStorage {
+	public abstract fun clear (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getLastBlockInfo (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveBlockInfo (Lio/sourlabs/btc/wallet/models/BlockInfo;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/storage/InMemoryWalletStorage : io/sourlabs/btc/wallet/storage/WalletStorage {
+	public fun <init> ()V
+	public fun clearAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getBlockInfoStorage ()Lio/sourlabs/btc/wallet/storage/BlockInfoStorage;
+	public fun getPublicKeyStorage ()Lio/sourlabs/btc/wallet/storage/PublicKeyStorage;
+	public fun getTransactionStorage ()Lio/sourlabs/btc/wallet/storage/TransactionStorage;
+	public fun getUnspentOutputStorage ()Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/storage/PublicKeyStorage {
+	public abstract fun clear (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun findByPath (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun findByPublicKeyHash ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getAllKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getUnusedKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun markAsUsed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveKey (Lio/sourlabs/btc/wallet/models/WalletPublicKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveKeys (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun updateSyncState (Ljava/lang/String;IILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/storage/TransactionStorage {
+	public abstract fun clear (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun deleteTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun exists (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getTransactions (Lio/sourlabs/btc/wallet/models/TransactionType;Ljava/lang/Integer;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getTransactions$default (Lio/sourlabs/btc/wallet/storage/TransactionStorage;Lio/sourlabs/btc/wallet/models/TransactionType;Ljava/lang/Integer;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun getTransactionsByStatus (Lio/sourlabs/btc/wallet/models/TransactionStatus;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getUnconfirmedTransactions (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun revertConfirmation (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveTransaction (Lio/sourlabs/btc/wallet/models/WalletTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveTransactions (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun updateConfirmation (Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun updateStatus (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/storage/TransactionStorage$DefaultImpls {
+	public static synthetic fun getTransactions$default (Lio/sourlabs/btc/wallet/storage/TransactionStorage;Lio/sourlabs/btc/wallet/models/TransactionType;Ljava/lang/Integer;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/storage/UnspentOutputStorage {
+	public abstract fun clear (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun deleteUtxo (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun deleteUtxos (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun exists (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getAllUtxos (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getSpendableUtxos (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getUtxo (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getUtxosForKey (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveUtxo (Lio/sourlabs/btc/wallet/models/UnspentOutput;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveUtxos (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun updateSpendability (Ljava/lang/String;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class io/sourlabs/btc/wallet/storage/WalletStorage {
+	public fun clearAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getBlockInfoStorage ()Lio/sourlabs/btc/wallet/storage/BlockInfoStorage;
+	public abstract fun getPublicKeyStorage ()Lio/sourlabs/btc/wallet/storage/PublicKeyStorage;
+	public abstract fun getTransactionStorage ()Lio/sourlabs/btc/wallet/storage/TransactionStorage;
+	public abstract fun getUnspentOutputStorage ()Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;
+}
+
+public final class io/sourlabs/btc/wallet/storage/WalletStorage$DefaultImpls {
+	public static fun clearAll (Lio/sourlabs/btc/wallet/storage/WalletStorage;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/sync/AddressResponse {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/AddressResponse$Companion;
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/sync/AddressStats;Lio/sourlabs/btc/wallet/sync/AddressStats;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public final fun copy (Ljava/lang/String;Lio/sourlabs/btc/wallet/sync/AddressStats;Lio/sourlabs/btc/wallet/sync/AddressStats;)Lio/sourlabs/btc/wallet/sync/AddressResponse;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/AddressResponse;Ljava/lang/String;Lio/sourlabs/btc/wallet/sync/AddressStats;Lio/sourlabs/btc/wallet/sync/AddressStats;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/AddressResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAddress ()Ljava/lang/String;
+	public final fun getChainStats ()Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public final fun getMempoolStats ()Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/AddressResponse$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/AddressStats {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/AddressStats$Companion;
+	public fun <init> (IJIJI)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun copy (IJIJI)Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/AddressStats;IJIJIILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/AddressStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFundedTxoCount ()I
+	public final fun getFundedTxoSum ()J
+	public final fun getSpentTxoCount ()I
+	public final fun getSpentTxoSum ()J
+	public final fun getTxCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/AddressStats$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiBlock {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiBlock$Companion;
+	public fun <init> (Ljava/lang/String;IIJIIILjava/lang/String;Ljava/lang/String;JJJD)V
+	public synthetic fun <init> (Ljava/lang/String;IIJIIILjava/lang/String;Ljava/lang/String;JJJDILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()J
+	public final fun component11 ()J
+	public final fun component12 ()J
+	public final fun component13 ()D
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;IIJIIILjava/lang/String;Ljava/lang/String;JJJD)Lio/sourlabs/btc/wallet/sync/ApiBlock;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiBlock;Ljava/lang/String;IIJIIILjava/lang/String;Ljava/lang/String;JJJDILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBits ()J
+	public final fun getDifficulty ()D
+	public final fun getHeight ()I
+	public final fun getId ()Ljava/lang/String;
+	public final fun getMediantime ()J
+	public final fun getMerkleRoot ()Ljava/lang/String;
+	public final fun getNonce ()J
+	public final fun getPreviousblockhash ()Ljava/lang/String;
+	public final fun getSize ()I
+	public final fun getTimestamp ()J
+	public final fun getTxCount ()I
+	public final fun getVersion ()I
+	public final fun getWeight ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiBlock$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiTransaction {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiTransaction$Companion;
+	public fun <init> (Ljava/lang/String;IJLjava/util/List;Ljava/util/List;IIJLio/sourlabs/btc/wallet/sync/ApiTxStatus;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()J
+	public final fun component9 ()Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public final fun copy (Ljava/lang/String;IJLjava/util/List;Ljava/util/List;IIJLio/sourlabs/btc/wallet/sync/ApiTxStatus;)Lio/sourlabs/btc/wallet/sync/ApiTransaction;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiTransaction;Ljava/lang/String;IJLjava/util/List;Ljava/util/List;IIJLio/sourlabs/btc/wallet/sync/ApiTxStatus;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiTransaction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFee ()J
+	public final fun getLocktime ()J
+	public final fun getSize ()I
+	public final fun getStatus ()Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public final fun getTxid ()Ljava/lang/String;
+	public final fun getVersion ()I
+	public final fun getVin ()Ljava/util/List;
+	public final fun getVout ()Ljava/util/List;
+	public final fun getWeight ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiTransaction$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiTxStatus {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiTxStatus$Companion;
+	public fun <init> (ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/Long;)V
+	public synthetic fun <init> (ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun copy (ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/Long;)Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiTxStatus;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockHash ()Ljava/lang/String;
+	public final fun getBlockHeight ()Ljava/lang/Integer;
+	public final fun getBlockTime ()Ljava/lang/Long;
+	public final fun getConfirmed ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiTxStatus$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiUtxo {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiUtxo$Companion;
+	public fun <init> (Ljava/lang/String;ILio/sourlabs/btc/wallet/sync/ApiTxStatus;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/String;ILio/sourlabs/btc/wallet/sync/ApiTxStatus;J)Lio/sourlabs/btc/wallet/sync/ApiUtxo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiUtxo;Ljava/lang/String;ILio/sourlabs/btc/wallet/sync/ApiTxStatus;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiUtxo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStatus ()Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
+	public final fun getTxid ()Ljava/lang/String;
+	public final fun getValue ()J
+	public final fun getVout ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiUtxo$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiVin {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiVin$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Integer;Lio/sourlabs/btc/wallet/sync/ApiVout;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZJ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Integer;Lio/sourlabs/btc/wallet/sync/ApiVout;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Lio/sourlabs/btc/wallet/sync/ApiVout;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Z
+	public final fun component8 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/Integer;Lio/sourlabs/btc/wallet/sync/ApiVout;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZJ)Lio/sourlabs/btc/wallet/sync/ApiVin;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiVin;Ljava/lang/String;Ljava/lang/Integer;Lio/sourlabs/btc/wallet/sync/ApiVout;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZJILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiVin;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPrevout ()Lio/sourlabs/btc/wallet/sync/ApiVout;
+	public final fun getScriptSig ()Ljava/lang/String;
+	public final fun getScriptSigAsm ()Ljava/lang/String;
+	public final fun getSequence ()J
+	public final fun getTxid ()Ljava/lang/String;
+	public final fun getVout ()Ljava/lang/Integer;
+	public final fun getWitness ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun isCoinbase ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiVin$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiVout {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/ApiVout$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lio/sourlabs/btc/wallet/sync/ApiVout;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/ApiVout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/ApiVout;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getScriptPubKey ()Ljava/lang/String;
+	public final fun getScriptPubKeyAddress ()Ljava/lang/String;
+	public final fun getScriptPubKeyAsm ()Ljava/lang/String;
+	public final fun getScriptPubKeyType ()Ljava/lang/String;
+	public final fun getValue ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/ApiVout$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public class io/sourlabs/btc/wallet/sync/BlockchainExplorerApi {
+	public fun <init> (Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;Lio/ktor/client/HttpClient;)V
+	public synthetic fun <init> (Lio/sourlabs/btc/wallet/core/SyncConfig$BlockStream;Lio/ktor/client/HttpClient;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lio/ktor/client/HttpClient;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/ktor/client/HttpClient;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun broadcastTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun close ()V
+	public fun getAddress (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getAddressChainTxs (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getAddressChainTxs$default (Lio/sourlabs/btc/wallet/sync/BlockchainExplorerApi;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getAddressMempoolTxs (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getAddressTransactions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getAddressUtxos (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBlock (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBlockHash (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBlockHeight (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBlocks (Ljava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getBlocks$default (Lio/sourlabs/btc/wallet/sync/BlockchainExplorerApi;Ljava/lang/Integer;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getMempoolInfo (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getRawTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getRecommendedFees (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getTipHash (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/sync/FeeEstimates {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/FeeEstimates$Companion;
+	public fun <init> (IIIII)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (IIIII)Lio/sourlabs/btc/wallet/sync/FeeEstimates;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/FeeEstimates;IIIIIILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/FeeEstimates;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEconomyFee ()I
+	public final fun getFastestFee ()I
+	public final fun getHalfHourFee ()I
+	public final fun getHourFee ()I
+	public final fun getMinimumFee ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/FeeEstimates$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/MempoolInfo {
+	public static final field Companion Lio/sourlabs/btc/wallet/sync/MempoolInfo$Companion;
+	public fun <init> (IJJLjava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (IJJLjava/util/List;)Lio/sourlabs/btc/wallet/sync/MempoolInfo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/MempoolInfo;IJJLjava/util/List;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/MempoolInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()I
+	public final fun getFeeHistogram ()Ljava/util/List;
+	public final fun getTotalFee ()J
+	public final fun getVsize ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/MempoolInfo$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/sourlabs/btc/wallet/sync/MultiPurposeScanner {
+	public fun <init> ([BLio/sourlabs/btc/wallet/models/Network;Lio/sourlabs/btc/wallet/sync/BlockchainExplorerApi;II)V
+	public synthetic fun <init> ([BLio/sourlabs/btc/wallet/models/Network;Lio/sourlabs/btc/wallet/sync/BlockchainExplorerApi;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun scanAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun scanPurpose (Lio/sourlabs/btc/wallet/models/Purpose;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun scanPurpose$default (Lio/sourlabs/btc/wallet/sync/MultiPurposeScanner;Lio/sourlabs/btc/wallet/models/Purpose;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/sync/PurposeScanResult {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/Purpose;IIJI)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun copy (Lio/sourlabs/btc/wallet/models/Purpose;IIJI)Lio/sourlabs/btc/wallet/sync/PurposeScanResult;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/PurposeScanResult;Lio/sourlabs/btc/wallet/models/Purpose;IIJIILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/PurposeScanResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBalance ()J
+	public final fun getExternalAddressesUsed ()I
+	public final fun getInternalAddressesUsed ()I
+	public final fun getPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getTransactionCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/sync/SyncManager {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/PublicKeyManager;Lio/sourlabs/btc/wallet/keys/AddressConverter;Lio/sourlabs/btc/wallet/storage/TransactionStorage;Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;Lio/sourlabs/btc/wallet/storage/BlockInfoStorage;Ljava/util/List;)V
+	public final fun broadcastTransaction-gIAlu-s (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getCurrentBlockHeight (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
+	public final fun getRawTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getRecommendedFees (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getSyncState ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun refresh (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun start (Lkotlinx/coroutines/CoroutineScope;Lio/sourlabs/btc/wallet/models/SyncMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lio/sourlabs/btc/wallet/sync/SyncManager;Lkotlinx/coroutines/CoroutineScope;Lio/sourlabs/btc/wallet/models/SyncMode;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/sync/TransactionProcessor {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/PublicKeyManager;Lio/sourlabs/btc/wallet/storage/TransactionStorage;Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;Lio/sourlabs/btc/wallet/keys/AddressConverter;)V
+	public final fun processTransactions (Ljava/lang/String;Ljava/util/List;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun processUtxos (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Lio/sourlabs/btc/wallet/models/ScriptType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/sync/WalletScanResult {
+	public fun <init> (Ljava/util/List;JLio/sourlabs/btc/wallet/models/Purpose;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()J
+	public final fun component3 ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun copy (Ljava/util/List;JLio/sourlabs/btc/wallet/models/Purpose;)Lio/sourlabs/btc/wallet/sync/WalletScanResult;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/sync/WalletScanResult;Ljava/util/List;JLio/sourlabs/btc/wallet/models/Purpose;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/sync/WalletScanResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActivePurposes ()Ljava/util/List;
+	public final fun getHasFunds ()Z
+	public final fun getRecommendedPurpose ()Lio/sourlabs/btc/wallet/models/Purpose;
+	public final fun getResults ()Ljava/util/List;
+	public final fun getTotalBalance ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/CreatedTransaction {
+	public fun <init> (Lfr/acinq/bitcoin/Transaction;Ljava/lang/String;[BJI)V
+	public final fun component1 ()Lfr/acinq/bitcoin/Transaction;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()[B
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun copy (Lfr/acinq/bitcoin/Transaction;Ljava/lang/String;[BJI)Lio/sourlabs/btc/wallet/transactions/CreatedTransaction;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/transactions/CreatedTransaction;Lfr/acinq/bitcoin/Transaction;Ljava/lang/String;[BJIILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/CreatedTransaction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFee ()J
+	public final fun getFeeRate ()D
+	public final fun getRawTx ()[B
+	public final fun getTransaction ()Lfr/acinq/bitcoin/Transaction;
+	public final fun getTxId ()Ljava/lang/String;
+	public final fun getVSize ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/InsufficientFundsException : java/lang/Exception {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/sourlabs/btc/wallet/transactions/PsbtDraft {
+	public final fun getAmount ()J
+	public final fun getBase64 ()Ljava/lang/String;
+	public final fun getFee ()J
+}
+
+public final class io/sourlabs/btc/wallet/transactions/SendInfo {
+	public fun <init> (JJJIJZ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()I
+	public final fun component5 ()J
+	public final fun component6 ()Z
+	public final fun copy (JJJIJZ)Lio/sourlabs/btc/wallet/transactions/SendInfo;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/transactions/SendInfo;JJJIJZILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/SendInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getChange ()J
+	public final fun getFee ()J
+	public final fun getHasChange ()Z
+	public final fun getInputCount ()I
+	public final fun getTotalInput ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/SignedTransaction {
+	public final fun getFee ()J
+	public final fun getTransaction ()Lfr/acinq/bitcoin/Transaction;
+	public final fun getTxId ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/TransactionBuilder {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/AddressConverter;)V
+	public final fun build (Lio/sourlabs/btc/wallet/utxo/SelectionResult;Lio/sourlabs/btc/wallet/transactions/TransactionParams;Lio/sourlabs/btc/wallet/models/WalletPublicKey;Ljava/util/List;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public final fun buildSweep (Ljava/util/List;Ljava/lang/String;JLjava/util/List;ZJ)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public static synthetic fun buildSweep$default (Lio/sourlabs/btc/wallet/transactions/TransactionBuilder;Ljava/util/List;Ljava/lang/String;JLjava/util/List;ZJILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/TransactionCreator {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/HDWalletManager;Lio/sourlabs/btc/wallet/keys/PublicKeyManager;Lio/sourlabs/btc/wallet/utxo/UnspentOutputProvider;Lio/sourlabs/btc/wallet/keys/AddressConverter;Lio/sourlabs/btc/wallet/storage/TransactionStorage;Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;)V
+	public final fun buildUnsigned (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun buildUnsigned$default (Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun create (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun create$default (Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun createSweep (Ljava/lang/String;JZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun createSweep$default (Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Ljava/lang/String;JZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun createWithUtxos (Ljava/lang/String;JJLjava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun createWithUtxos$default (Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Ljava/lang/String;JJLjava/util/List;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getSendInfo (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getSendInfo$default (Lio/sourlabs/btc/wallet/transactions/TransactionCreator;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/TransactionParams {
+	public fun <init> (Ljava/lang/String;JJZZJ[B)V
+	public synthetic fun <init> (Ljava/lang/String;JJZZJ[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()J
+	public final fun component7 ()[B
+	public final fun copy (Ljava/lang/String;JJZZJ[B)Lio/sourlabs/btc/wallet/transactions/TransactionParams;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/transactions/TransactionParams;Ljava/lang/String;JJZZJ[BILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/TransactionParams;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getFeeRate ()J
+	public final fun getLockTime ()J
+	public final fun getMemo ()[B
+	public final fun getRbfEnabled ()Z
+	public final fun getSubtractFeeFromAmount ()Z
+	public final fun getToAddress ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/TransactionSigner {
+	public fun <init> (Lio/sourlabs/btc/wallet/keys/HDWalletManager;)V
+	public final fun sign (Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;)Lfr/acinq/bitcoin/Transaction;
+}
+
+public final class io/sourlabs/btc/wallet/transactions/UnsignedTransaction {
+	public fun <init> (Lfr/acinq/bitcoin/Transaction;Ljava/util/List;Ljava/util/List;ZLjava/lang/Integer;JLio/sourlabs/btc/wallet/models/WalletPublicKey;)V
+	public synthetic fun <init> (Lfr/acinq/bitcoin/Transaction;Ljava/util/List;Ljava/util/List;ZLjava/lang/Integer;JLio/sourlabs/btc/wallet/models/WalletPublicKey;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lfr/acinq/bitcoin/Transaction;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()J
+	public final fun component7 ()Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public final fun copy (Lfr/acinq/bitcoin/Transaction;Ljava/util/List;Ljava/util/List;ZLjava/lang/Integer;JLio/sourlabs/btc/wallet/models/WalletPublicKey;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;Lfr/acinq/bitcoin/Transaction;Ljava/util/List;Ljava/util/List;ZLjava/lang/Integer;JLio/sourlabs/btc/wallet/models/WalletPublicKey;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChangeKey ()Lio/sourlabs/btc/wallet/models/WalletPublicKey;
+	public final fun getChangeOutputIndex ()Ljava/lang/Integer;
+	public final fun getFee ()J
+	public final fun getHasChange ()Z
+	public final fun getPublicKeys ()Ljava/util/List;
+	public final fun getTransaction ()Lfr/acinq/bitcoin/Transaction;
+	public final fun getUtxos ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/utxo/SelectionResult {
+	public fun <init> (Ljava/util/List;JJJJ)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun copy (Ljava/util/List;JJJJ)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/utxo/SelectionResult;Ljava/util/List;JJJJILjava/lang/Object;)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChange ()J
+	public final fun getFee ()J
+	public final fun getHasChange ()Z
+	public final fun getSelectedUtxos ()Ljava/util/List;
+	public final fun getSendAmount ()J
+	public final fun getTotalInput ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/utxo/SelectionStrategy : java/lang/Enum {
+	public static final field AUTOMATIC Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static final field LARGEST_FIRST Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static final field OLDEST_FIRST Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static final field PRIVACY_OPTIMIZED Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static final field SMALLEST_FIRST Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+	public static fun values ()[Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;
+}
+
+public final class io/sourlabs/btc/wallet/utxo/UnspentOutputProvider {
+	public fun <init> (Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;Lio/sourlabs/btc/wallet/storage/BlockInfoStorage;I)V
+	public synthetic fun <init> (Lio/sourlabs/btc/wallet/storage/UnspentOutputStorage;Lio/sourlabs/btc/wallet/storage/BlockInfoStorage;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAllUtxos (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getBalance (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getConfirmedUtxos (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getConfirmedUtxos$default (Lio/sourlabs/btc/wallet/utxo/UnspentOutputProvider;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getMaximumSpendable (JLio/sourlabs/btc/wallet/models/ScriptType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun getMaximumSpendable$default (Lio/sourlabs/btc/wallet/utxo/UnspentOutputProvider;JLio/sourlabs/btc/wallet/models/ScriptType;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getSpendableUtxos (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getSpendableValue (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun hasSufficientFunds (JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/sourlabs/btc/wallet/utxo/UnspentOutputSelector {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/ScriptType;J)V
+	public synthetic fun <init> (Lio/sourlabs/btc/wallet/models/ScriptType;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun select (Ljava/util/List;JJLio/sourlabs/btc/wallet/models/ScriptType;Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;Z)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+	public static synthetic fun select$default (Lio/sourlabs/btc/wallet/utxo/UnspentOutputSelector;Ljava/util/List;JJLio/sourlabs/btc/wallet/models/ScriptType;Lio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZILjava/lang/Object;)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+	public final fun selectManual (Ljava/util/List;JJLio/sourlabs/btc/wallet/models/ScriptType;Z)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+	public static synthetic fun selectManual$default (Lio/sourlabs/btc/wallet/utxo/UnspentOutputSelector;Ljava/util/List;JJLio/sourlabs/btc/wallet/models/ScriptType;ZILjava/lang/Object;)Lio/sourlabs/btc/wallet/utxo/SelectionResult;
+}
+
