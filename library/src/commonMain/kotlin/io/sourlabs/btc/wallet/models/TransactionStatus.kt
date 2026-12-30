@@ -25,7 +25,8 @@ enum class TransactionStatus {
     FAILED,
 
     /**
-     * Transaction was pending when the network got another one that spends the same coins.
+     * Transaction can't confirm as things stand: the network has another one that spends the
+     * same coins, or a chain reorg removed its block and the explorer no longer knows it.
      * It becomes [RELAYED] or [CONFIRMED] if a full sync finds it on the network after all.
      */
     INVALID

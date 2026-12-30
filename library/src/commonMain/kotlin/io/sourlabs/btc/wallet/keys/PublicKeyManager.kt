@@ -175,6 +175,9 @@ class PublicKeyManager(
             change()
         }
 
+    /** [correct] stored coins while no spend can change them. */
+    internal suspend fun correctCoins(correct: suspend () -> Unit) = coinsMutex.withLock { correct() }
+
     /**
      * Record that the address of [path] is not read at the stored tip. With [forgetTxs], the
      * next sync reads its whole history, not only what is newer than the last sync.

@@ -30,7 +30,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -39,8 +38,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncManagerReorgTest {
 
-    /** A payment of [value] sats to the wallet's first address, in the block at [height] or in the mempool. */
-    private data class Payment(val txid: String, val value: Long, val height: Int?)
+    /**
+     * A payment of [value] sats to the wallet's first address, in the block at [height] or in
+     * the mempool. It spends the coin [spends], if set.
+     */
+    private data class Payment(val txid: String, val value: Long, val height: Int?, val spends: String? = null)
 
     private val config = WalletConfig.FromMnemonic(List(11) { "abandon" } + "about", gapLimit = 2)
     private val converter = AddressConverter(config.network)
@@ -48,12 +50,18 @@ class SyncManagerReorgTest {
     private val events = mutableListOf<WalletEvent>()
     private val requests = mutableListOf<String>()
     private lateinit var address: String
+    private lateinit var manager: SyncManager
 
     // The chain of the explorer. A block's hash is its height and the branch that it is on.
     private var tipHeight = 100
     private var forkHeight = Int.MAX_VALUE
     private var payments = listOf<Payment>()
-    private var txRequestsFail = false
+
+    // Listed in the mempool of the address, also when they are in a block.
+    private var staleMempool = listOf<Payment>()
+
+    // The paths that the explorer refuses with 429.
+    private var isRefused: (path: String) -> Boolean = { false }
 
     private fun blockHash(height: Int) = if (height >= forkHeight) "new$height" else "old$height"
 
@@ -64,13 +72,16 @@ class SyncManagerReorgTest {
     private fun Payment.json(): String {
         val script = converter.addressToScriptPubKey(address)!!
             .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
-        return """{"txid":"$txid","version":2,"locktime":0,"vin":[],"vout":[{"scriptpubkey":"$script",""" +
+        val vin = spends?.let { """{"txid":"$it","vout":0}""" }.orEmpty()
+        return """{"txid":"$txid","version":2,"locktime":0,"vin":[$vin],"vout":[{"scriptpubkey":"$script",""" +
             """"scriptpubkey_address":"$address","value":$value}],"size":1,"weight":1,"fee":1,"status":${status()}}"""
     }
 
     private fun answer(path: String): String? {
-        val (confirmed, mempool) = payments.partition { it.height != null }
+        val (confirmed, unconfirmed) = payments.partition { it.height != null }
+        val mempool = unconfirmed + staleMempool
         val chain = confirmed.sortedByDescending { it.height }
+        fun page(from: Int) = chain.drop(from).take(25).joinToString(",", "[", "]") { it.json() }
         fun stats(n: Int) = """{"funded_txo_count":$n,"funded_txo_sum":0,"spent_txo_count":0,""" +
             """"spent_txo_sum":0,"tx_count":$n}"""
         return when {
@@ -82,7 +93,9 @@ class SyncManagerReorgTest {
                     """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1}"""
             }
             path.startsWith("/tx/") -> payments.find { it.txid == path.substringAfterLast('/') }?.json()
-            path == "/address/$address/txs/chain" -> chain.joinToString(",", "[", "]") { it.json() }
+            path == "/address/$address/txs/chain" -> page(from = 0)
+            path.startsWith("/address/$address/txs/chain/") ->
+                page(from = chain.indexOfFirst { it.txid == path.substringAfterLast('/') } + 1)
             path == "/address/$address/txs/mempool" -> mempool.joinToString(",", "[", "]") { it.json() }
             path == "/address/$address/utxo" -> payments.joinToString(",", "[", "]") {
                 """{"txid":"${it.txid}","vout":0,"status":${it.status()},"value":${it.value}}"""
@@ -101,7 +114,7 @@ class SyncManagerReorgTest {
                 pollRelease.receive()
             }
             requests += path
-            val refused = txRequestsFail && path.startsWith("/tx/")
+            val refused = isRefused(path)
             val body = if (refused) null else answer(path)
             val status = when {
                 refused -> HttpStatusCode.TooManyRequests
@@ -123,7 +136,7 @@ class SyncManagerReorgTest {
         )
         keys.initialize()
         address = converter.toAddress(keys.externalKeyAt(0))
-        val manager = SyncManager(
+        manager = SyncManager(
             keys, converter, storage.transactionStorage, storage.unspentOutputStorage, storage.blockInfoStorage,
             listOf(SyncConfig.CustomApi("https://explorer.test")),
             newHttpClient = ::explorerClient,
@@ -146,9 +159,24 @@ class SyncManagerReorgTest {
         pollReached.receive()
     }
 
+    /** Let the waiting poll end, which holds the lock of the sync, and then refresh. */
+    private suspend fun refresh() {
+        pollRelease.send(Unit)
+        manager.refresh()
+        assertIs<SyncState.Synced>(manager.syncState.value)
+        pollReached.receive()
+    }
+
     private suspend fun stored(txid: String) = storage.transactionStorage.getTransaction(txid)!!
 
     private fun lastBalance(): BalanceInfo = events.filterIsInstance<WalletEvent.BalanceUpdated>().last().balance
+
+    /** The status changes since the last call, as "old → new" for each transaction. */
+    private fun statusChanges(): List<Pair<String, String>> {
+        val changes = events.filterIsInstance<WalletEvent.TransactionStatusChanged>()
+        events.removeAll(changes)
+        return changes.map { it.txId to "${it.oldStatus} → ${it.newStatus}" }
+    }
 
     @Test
     fun aSameHeightReorgRevertsATransactionThatIsBackInTheMempool() = runTest {
@@ -165,10 +193,7 @@ class SyncManagerReorgTest {
         assertEquals(TransactionStatus.CONFIRMED, stored(A).status)
         assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 500, locked = 0), lastBalance())
         assertEquals("new100", storage.blockInfoStorage.getLastBlockInfo()?.hash)
-        assertEquals(
-            listOf(WalletEvent.TransactionStatusChanged(B, TransactionStatus.CONFIRMED, TransactionStatus.RELAYED)),
-            events.filterIsInstance<WalletEvent.TransactionStatusChanged>(),
-        )
+        assertEquals(listOf(B to "CONFIRMED → RELAYED"), statusChanges())
 
         // The new chain takes it after all.
         tipHeight = 101
@@ -176,19 +201,174 @@ class SyncManagerReorgTest {
         onePoll()
         assertEquals(101, stored(B).blockHeight)
         assertEquals(BalanceInfo(spendable = 1_500, unconfirmed = 0, locked = 0), lastBalance())
+        assertEquals(listOf(B to "RELAYED → CONFIRMED"), statusChanges())
     }
 
     @Test
-    fun aTransactionThatTheNewChainDroppedIsRevertedAndItsCoinIsGone() = runTest {
+    fun aTransactionThatTheNewChainDroppedIsInvalidAndItsCoinIsGone() = runTest {
         startSynced(Payment(A, 1_000, 90), Payment(B, 500, 100))
 
         forkHeight = 100
         payments = listOf(Payment(A, 1_000, 90))
         onePoll()
 
-        assertEquals(TransactionStatus.RELAYED, stored(B).status)
+        assertEquals(listOf(B to "CONFIRMED → INVALID"), statusChanges())
+        assertEquals(TransactionStatus.INVALID, stored(B).status)
         assertNull(stored(B).blockHeight)
         assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 0, locked = 0), lastBalance())
+
+        // It costs the next polls no request.
+        requests.clear()
+        onePoll()
+        assertEquals(listOf("/blocks/tip/hash"), requests)
+
+        // It is found again if a later block takes it after all.
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, 101))
+        onePoll()
+        assertEquals(listOf(B to "INVALID → CONFIRMED"), statusChanges())
+        assertEquals(101, stored(B).blockHeight)
+    }
+
+    @Test
+    fun anOrphanedTransactionThatLeavesTheMempoolLaterBecomesInvalid() = runTest {
+        startSynced(Payment(A, 1_000, 100))
+        forkHeight = 100
+        payments = listOf(Payment(A, 1_000, null))
+        onePoll()
+        assertEquals(listOf(A to "CONFIRMED → RELAYED"), statusChanges())
+
+        payments = emptyList()
+        onePoll()
+        assertEquals(listOf(A to "RELAYED → INVALID"), statusChanges())
+    }
+
+    @Test
+    fun aRelayedTransactionBecomesInvalidWhenABlockHasADoubleSpend() = runTest {
+        startSynced(Payment(A, 1_000, null, spends = COIN))
+
+        tipHeight = 101
+        payments = listOf(Payment(B, 900, 101, spends = COIN))
+        onePoll()
+
+        assertEquals(listOf(A to "RELAYED → INVALID"), statusChanges())
+        assertEquals(TransactionStatus.CONFIRMED, stored(B).status)
+    }
+
+    @Test
+    fun aStaleMempoolListingDoesNotUndoAConfirmation() = runTest {
+        startSynced(Payment(A, 1_000, null))
+
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 101))
+        staleMempool = listOf(Payment(A, 1_000, null))
+        onePoll()
+        assertEquals(listOf(A to "RELAYED → CONFIRMED"), statusChanges())
+        assertEquals(101, stored(A).blockHeight)
+
+        // The same after a reorg, which can revert a transaction that is only in the mempool.
+        forkHeight = 101
+        onePoll()
+        assertEquals("new101", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(emptyList(), statusChanges())
+        assertEquals(TransactionStatus.CONFIRMED, stored(A).status)
+    }
+
+    @Test
+    fun aFullSyncWithAServerThatLagsBehindRevertsNothing() = runTest {
+        startSynced(Payment(A, 1_000, 90), Payment(B, 500, 100))
+
+        tipHeight = 99
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, null))
+        refresh()
+        assertTrue(requests.none { it.startsWith("/tx/") })
+        assertEquals(emptyList(), statusChanges())
+        assertEquals(100, stored(B).blockHeight)
+
+        // The server catches up.
+        tipHeight = 100
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, 100))
+        onePoll()
+        assertEquals(emptyList(), statusChanges())
+        assertEquals("old100", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(BalanceInfo(spendable = 1_500, unconfirmed = 0, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aReorgIsStillFoundAfterASyncWithAServerThatLagsBehind() = runTest {
+        startSynced(Payment(A, 1_000, 90), Payment(B, 500, 100), Payment(C, 70, 100))
+
+        tipHeight = 99
+        payments = listOf(Payment(A, 1_000, 90))
+        refresh()
+        assertEquals(emptyList(), statusChanges())
+
+        // The stored tip is block 99 now, which both chains have.
+        tipHeight = 100
+        forkHeight = 100
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, null))
+        onePoll()
+        assertEquals(setOf(B to "CONFIRMED → RELAYED", C to "CONFIRMED → INVALID"), statusChanges().toSet())
+        assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 500, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aRefusedTransactionRequestDoesNotStopTheSync() = runTest {
+        startSynced(Payment(A, 1_000, 99), Payment(B, 500, 100))
+
+        forkHeight = 100
+        payments = listOf(Payment(A, 1_000, 99))
+        isRefused = { it.startsWith("/tx/") }
+        onePoll()
+        assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals(listOf("/tx/$B"), requests.filter { it.startsWith("/tx/") })
+        assertEquals("new100", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(listOf(B to "CONFIRMED → RELAYED"), statusChanges())
+
+        // The next poll asks again.
+        isRefused = { false }
+        onePoll()
+        assertEquals(listOf(B to "RELAYED → INVALID"), statusChanges())
+    }
+
+    @Test
+    fun anExplorerWithoutBlockHashesByHeightStillSyncs() = runTest {
+        startSynced(Payment(A, 1_000, 100))
+
+        tipHeight = 150
+        isRefused = { it.startsWith("/block-height/") }
+        onePoll()
+        assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals("old150", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(emptyList(), statusChanges())
+        assertEquals(100, stored(A).blockHeight)
+    }
+
+    @Test
+    fun aCoinOfAnOrphanedTransactionIsNotSpendableWhenItsAddressCanNotBeRead() = runTest {
+        startSynced(Payment(A, 1_000, 90), Payment(B, 500, 100))
+
+        forkHeight = 100
+        payments = listOf(Payment(A, 1_000, 90))
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        assertEquals(TransactionStatus.INVALID, stored(B).status)
+        assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 500, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun afterAReorgOnlyTheRecentPartOfALongHistoryIsRead() = runTest {
+        // 80 transactions, in the blocks 21 to 100.
+        val history = (21..100).map { Payment(it.toString().padStart(64, '0'), 1, it) }
+        startSynced(*history.toTypedArray())
+
+        forkHeight = 100
+        payments = history.dropLast(1) + Payment(B, 1, 100)
+        onePoll()
+        assertEquals(listOf("/address/$address/txs/chain"), requests.filter { "/txs/" in it })
+        assertEquals(100, stored(B).blockHeight)
+        assertEquals(TransactionStatus.INVALID, stored(history.last().txid).status)
+        assertEquals(BalanceInfo(spendable = 80, unconfirmed = 0, locked = 0), lastBalance())
     }
 
     @Test
@@ -231,7 +411,7 @@ class SyncManagerReorgTest {
         payments = listOf(Payment(C, 70, 99), Payment(B, 500, 100))
         onePoll()
 
-        assertEquals(TransactionStatus.RELAYED, stored(A).status)
+        assertEquals(TransactionStatus.INVALID, stored(A).status)
         assertEquals(99, stored(C).blockHeight)
         assertEquals(BalanceInfo(spendable = 570, unconfirmed = 0, locked = 0), lastBalance())
     }
@@ -245,7 +425,7 @@ class SyncManagerReorgTest {
         onePoll()
 
         assertTrue(requests.none { it.startsWith("/tx/") })
-        assertEquals(TransactionStatus.RELAYED, stored(A).status)
+        assertEquals(listOf(A to "CONFIRMED → RELAYED"), statusChanges())
         assertNull(stored(A).blockHeight)
         assertEquals(BalanceInfo(spendable = 0, unconfirmed = 1_000, locked = 0), lastBalance())
     }
@@ -256,11 +436,11 @@ class SyncManagerReorgTest {
 
         forkHeight = 100
         payments = listOf(Payment(A, 1_000, null))
-        txRequestsFail = true
+        isRefused = { it.startsWith("/address/") }
         onePoll()
         assertEquals("old100", storage.blockInfoStorage.getLastBlockInfo()?.hash, "the reorg stays detectable")
 
-        txRequestsFail = false
+        isRefused = { false }
         onePoll()
         assertEquals(TransactionStatus.RELAYED, stored(A).status)
         assertEquals(BalanceInfo(spendable = 0, unconfirmed = 1_000, locked = 0), lastBalance())
@@ -277,14 +457,14 @@ class SyncManagerReorgTest {
         requests.clear()
         tipHeight = 99
         onePoll()
-        assertFalse("/blocks" in requests)
+        assertEquals(listOf("/blocks/tip/hash", "/blocks"), requests)
         assertEquals("old100", storage.blockInfoStorage.getLastBlockInfo()?.hash)
 
         // A new block on the same chain reads the counts of the addresses only.
         requests.clear()
         tipHeight = 101
         onePoll()
-        assertTrue("/blocks" in requests)
+        assertEquals(listOf("/blocks/tip/hash", "/blocks"), requests.filter { it.startsWith("/block") })
         assertTrue(requests.none { it.startsWith("/tx/") || it.endsWith("/utxo") || it.contains("/txs/") })
         assertEquals("old101", storage.blockInfoStorage.getLastBlockInfo()?.hash)
     }
@@ -294,5 +474,6 @@ class SyncManagerReorgTest {
         val A = "a".repeat(64)
         val B = "b".repeat(64)
         val C = "c".repeat(64)
+        val COIN = "d".repeat(64)
     }
 }

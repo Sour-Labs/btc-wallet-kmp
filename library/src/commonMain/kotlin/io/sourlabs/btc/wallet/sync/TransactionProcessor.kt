@@ -19,15 +19,31 @@ import io.sourlabs.btc.wallet.storage.invalidateConflicts
 /**
  * Processes transactions and UTXOs from the API and updates storage.
  */
-class TransactionProcessor(
+class TransactionProcessor internal constructor(
     private val publicKeyManager: PublicKeyManager,
     private val transactionStorage: TransactionStorage,
     private val utxoStorage: UnspentOutputStorage,
-    private val addressConverter: AddressConverter
+    private val addressConverter: AddressConverter,
+    // A transaction confirmed above this height stays confirmed when the explorer lists it as
+    // unconfirmed: the server that answered can lag behind.
+    private val revertUpToHeight: Int,
+    // Called after each change of a stored transaction's status.
+    private val onStatusChanged: suspend (txId: String, old: TransactionStatus, new: TransactionStatus) -> Unit
 ) {
+    constructor(
+        publicKeyManager: PublicKeyManager,
+        transactionStorage: TransactionStorage,
+        utxoStorage: UnspentOutputStorage,
+        addressConverter: AddressConverter
+    ) : this(
+        publicKeyManager, transactionStorage, utxoStorage, addressConverter,
+        revertUpToHeight = Int.MAX_VALUE, onStatusChanged = { _, _, _ -> }
+    )
+
     /**
      * Process transactions for an address and update storage. A pending transaction that
-     * conflicts with one of them becomes [TransactionStatus.INVALID].
+     * conflicts with one of them becomes [TransactionStatus.INVALID], and so does a relayed
+     * one that conflicts with a confirmed one.
      * @return list of new or updated transactions
      */
     suspend fun processTransactions(
@@ -44,12 +60,15 @@ class TransactionProcessor(
                 processedTxs.add(walletTx)
             }
         }
-        transactionStorage.invalidateConflicts(
-            knownTxIds = transactions.map { it.txid }.toSet(),
-            spentCoins = transactions.flatMap { it.vin }
+        val knownTxIds = transactions.map { it.txid }.toSet()
+        for ((inBlock, txs) in transactions.groupBy { it.status.confirmed }) {
+            val spentCoins = txs.flatMap { it.vin }
                 .map { UnspentOutput.idOf(buildOutPoint(it.txid, it.vout)) }
                 .toSet()
-        )
+            for (tx in transactionStorage.invalidateConflicts(knownTxIds, spentCoins, inBlock)) {
+                onStatusChanged(tx.txId, tx.status, TransactionStatus.INVALID)
+            }
+        }
 
         return processedTxs
     }
@@ -135,10 +154,17 @@ class TransactionProcessor(
                     apiTx.status.blockHeight ?: 0,
                     apiTx.status.blockTime ?: 0
                 )
-            } else if (existing.status == TransactionStatus.CONFIRMED && !apiTx.status.confirmed) {
-                transactionStorage.revertConfirmation(apiTx.txid)
+                if (existing.status != TransactionStatus.CONFIRMED) {
+                    onStatusChanged(apiTx.txid, existing.status, TransactionStatus.CONFIRMED)
+                }
+            } else if (existing.status == TransactionStatus.CONFIRMED) {
+                if (!apiTx.status.confirmed && (existing.blockHeight ?: 0) <= revertUpToHeight) {
+                    transactionStorage.revertConfirmation(apiTx.txid)
+                    onStatusChanged(apiTx.txid, existing.status, TransactionStatus.RELAYED)
+                }
             } else if (existing.status == TransactionStatus.PENDING || existing.status == TransactionStatus.INVALID) {
                 transactionStorage.updateStatus(apiTx.txid, TransactionStatus.RELAYED)
+                onStatusChanged(apiTx.txid, existing.status, TransactionStatus.RELAYED)
             }
             return null // Already processed
         }
