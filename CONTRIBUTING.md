@@ -39,17 +39,39 @@ CI runs `jvmTest`, `testAndroidHostTest`, `iosSimulatorArm64Test`, and
 
 CI also runs `./gradlew checkLegacyAbi`, which fails when the public API differs
 from the dump in `library/api/jvm/library.api`. If you meant to change the API,
-run `./gradlew updateLegacyAbi` and commit the new dump with your change. A
-removed or changed line in the dump breaks existing users: call it out in
-`CHANGELOG.md`.
+run `./gradlew updateLegacyAbi` and commit the new dump with your change. CI checks
+your branch merged with `main`, so if it reports a line that you did not touch,
+merge `main` and update the dump again.
 
-The dump holds JVM signatures, so the check does not see a change of only a type's
-nullability (`String` to `String?`) or type argument (`List<Int>` to `List<Long>`).
-Look for those in review.
+Read the dump's diff, and call out in `CHANGELOG.md` each change that breaks users:
 
-The check also leaves out `PsbtException.KeyOriginMismatch` and
-`PsbtException.MissingKeyOrigin`, because the secret scan takes their lines in the
-dump for API keys. Review a change to either class by hand.
+- A removed or changed line usually does. The exception is a constructor line that
+  ends in `DefaultConstructorMarker` and belongs to a `private constructor`, such as
+  the ones of `BitcoinKit` and `HDWalletManager`: no user can call it.
+- An added line can too. A new abstract method on a public interface, such as
+  `TransactionStorage`, breaks every class that implements it. A new enum entry or
+  sealed subclass breaks a caller's exhaustive `when`.
+
+The dump holds JVM signatures, so the check passes when only one of these changes.
+Look for them in review:
+
+- The return type of a `suspend fun`, which is most of `BitcoinKit` and the storage
+  interfaces. The dump shows `Object` for all of them.
+- A parameter's name, or the order of parameters of the same type, such as
+  `amount` and `feeRate`. A rename breaks callers that use named arguments. A swap
+  makes positional callers send the wrong value.
+- Nullability (`String` to `String?`) or a type argument (`List<Int>` to `List<Long>`).
+- A public declaration in `androidMain`, `iosMain` or `linuxMain`. There is none
+  today: keep the public API in `commonMain`.
+- `PsbtException.KeyOriginMismatch` and `PsbtException.MissingKeyOrigin`, which the
+  check leaves out because the secret scan takes their dump lines for API keys.
+
+The secret scan is [gitleaks](https://github.com/gitleaks/gitleaks) with its default
+rules. It is not part of this repository's CI, so run `gitleaks dir library/api`
+after you update the dump. If it flags a class name that is not a secret, add the
+class to `filters` in `library/build.gradle.kts`, update the dump, and add the class
+to the list above. Write a nested class with a dot (`PsbtException.MissingKeyOrigin`):
+the `$` form compiles but matches nothing.
 
 ## Pull Request Workflow
 

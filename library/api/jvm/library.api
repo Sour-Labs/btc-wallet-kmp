@@ -1217,17 +1217,6 @@ public final class io/sourlabs/btc/wallet/sync/AddressResponse {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/AddressResponse$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/AddressResponse$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/AddressResponse;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/AddressResponse;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/AddressResponse$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1250,17 +1239,6 @@ public final class io/sourlabs/btc/wallet/sync/AddressStats {
 	public final fun getTxCount ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/sourlabs/btc/wallet/sync/AddressStats$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/AddressStats$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/AddressStats;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/AddressStats;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/sourlabs/btc/wallet/sync/AddressStats$Companion {
@@ -1304,17 +1282,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiBlock {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiBlock$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiBlock$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiBlock;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiBlock;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/ApiBlock$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1347,17 +1314,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiTransaction {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiTransaction$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiTransaction$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiTransaction;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiTransaction;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/ApiTransaction$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1381,17 +1337,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiTxStatus {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiTxStatus$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiTxStatus$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiTxStatus;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiTxStatus;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/ApiTxStatus$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1412,17 +1357,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiUtxo {
 	public final fun getVout ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiUtxo$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiUtxo$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiUtxo;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiUtxo;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/sourlabs/btc/wallet/sync/ApiUtxo$Companion {
@@ -1457,17 +1391,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiVin {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiVin$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiVin$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiVin;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiVin;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/ApiVin$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1491,17 +1414,6 @@ public final class io/sourlabs/btc/wallet/sync/ApiVout {
 	public final fun getValue ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/sourlabs/btc/wallet/sync/ApiVout$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/ApiVout$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/ApiVout;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/ApiVout;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/sourlabs/btc/wallet/sync/ApiVout$Companion {
@@ -1553,17 +1465,6 @@ public final class io/sourlabs/btc/wallet/sync/FeeEstimates {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/sourlabs/btc/wallet/sync/FeeEstimates$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/FeeEstimates$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/FeeEstimates;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/FeeEstimates;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/sourlabs/btc/wallet/sync/FeeEstimates$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
@@ -1584,17 +1485,6 @@ public final class io/sourlabs/btc/wallet/sync/MempoolInfo {
 	public final fun getVsize ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/sourlabs/btc/wallet/sync/MempoolInfo$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/sourlabs/btc/wallet/sync/MempoolInfo$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/sourlabs/btc/wallet/sync/MempoolInfo;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/sourlabs/btc/wallet/sync/MempoolInfo;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/sourlabs/btc/wallet/sync/MempoolInfo$Companion {
@@ -1725,8 +1615,8 @@ public final class io/sourlabs/btc/wallet/transactions/SignedTransaction {
 public final class io/sourlabs/btc/wallet/transactions/TransactionBuilder {
 	public fun <init> (Lio/sourlabs/btc/wallet/keys/AddressConverter;)V
 	public final fun build (Lio/sourlabs/btc/wallet/utxo/SelectionResult;Lio/sourlabs/btc/wallet/transactions/TransactionParams;Lio/sourlabs/btc/wallet/models/WalletPublicKey;Ljava/util/List;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
-	public final fun buildSweep (Ljava/util/List;Ljava/lang/String;JLjava/util/List;Z)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
-	public static synthetic fun buildSweep$default (Lio/sourlabs/btc/wallet/transactions/TransactionBuilder;Ljava/util/List;Ljava/lang/String;JLjava/util/List;ZILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public final fun buildSweep (Ljava/util/List;Ljava/lang/String;JLjava/util/List;ZJ)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
+	public static synthetic fun buildSweep$default (Lio/sourlabs/btc/wallet/transactions/TransactionBuilder;Ljava/util/List;Ljava/lang/String;JLjava/util/List;ZJILjava/lang/Object;)Lio/sourlabs/btc/wallet/transactions/UnsignedTransaction;
 }
 
 public final class io/sourlabs/btc/wallet/transactions/TransactionCreator {
