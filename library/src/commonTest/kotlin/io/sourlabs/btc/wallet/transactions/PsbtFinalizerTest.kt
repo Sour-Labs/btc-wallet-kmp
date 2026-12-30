@@ -92,6 +92,39 @@ class PsbtFinalizerTest {
     }
 
     @Test
+    fun draftsWithChangeInBothPositionsFinalize() = runTest {
+        val positions = List(50) {
+            val (wallet, draft) = builtPsbt()
+            val unsigned = decode(draft)
+            // The derivation is how the signer tells change apart from the payment.
+            val change = unsigned.outputs.indexOfFirst { it.derivationPaths.isNotEmpty() }
+            val changeScript = wallet.converter.createScriptPubKey(wallet.firstChangeKey())
+            assertTrue(unsigned.global.tx.txOut[change].publicKeyScript.contentEquals(changeScript))
+            assertEquals(Satoshi(100_000), unsigned.global.tx.txOut[1 - change].amount)
+            assertEquals(100_000, draft.amount)
+
+            val signed = wallet.finalizer.finalize(draft, unsigned.signAll().bytes())
+
+            assertEquals(unsigned.global.tx.txOut, signed.transaction.txOut)
+            assertEquals(110, signed.transaction.lockTime, "the tip height")
+            change
+        }
+
+        assertEquals(setOf(0, 1), positions.toSet())
+    }
+
+    @Test
+    fun transactionWithAnotherLockTimeIsRefused() = runTest {
+        val (wallet, draft) = builtPsbt()
+
+        val e = assertFailsWith<PsbtException.SignedTransactionMismatch> {
+            wallet.finalizer.finalize(draft, Transaction.write(signedRaw(draft).copy(lockTime = 0)))
+        }
+
+        assertEquals(PsbtException.SignedTransactionMismatch.Part.LOCK_TIME, e.part)
+    }
+
+    @Test
     fun finalizedPsbtAndRawTransactionGiveTheSameTransactionForEveryScriptType() = runTest {
         for (purpose in Purpose.entries) {
             val (wallet, draft) = builtPsbt(purpose)
@@ -210,7 +243,7 @@ class PsbtFinalizerTest {
         val wallet = PsbtTestWallet.create(descriptorConfig(Purpose.BIP84))
         wallet.fund(wallet.externalKey(0) to 100_000)
         // Change goes to internal key 1; the payment to internal key 0, which
-        // comes first both among the outputs and among the wallet's keys.
+        // comes first among the wallet's keys.
         val paidKey = wallet.firstChangeKey()
         wallet.publicKeyManager.markAsUsed(paidKey.path)
         val changeKey = wallet.publicKeyManager.getInternalPublicKeys().single { it.index == 1 }

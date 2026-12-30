@@ -32,8 +32,16 @@ For security issues, **do not** open a public issue — see [SECURITY.md](SECURI
 ./gradlew publishToMavenLocal
 ```
 
-CI runs `jvmTest`, `testAndroidHostTest`, `iosSimulatorArm64Test`, and
-`linuxX64Test` on every PR. All four must pass before a PR can merge.
+CI runs `jvmTest`, `testAndroidHostTest`, `iosSimulatorArm64Test`, and the
+Linux x64 tests on every PR. All four must pass before a PR can merge. CI links
+the Linux test binary and runs it directly, because Gradle can fail to collect
+the results of `linuxX64Test` even when every test passes. To do the same on
+Linux:
+
+```bash
+./gradlew linkDebugTestLinuxX64
+./library/build/bin/linuxX64/debugTest/test.kexe
+```
 
 ### Public API Check
 

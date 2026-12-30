@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
 // Esplora returns up to 25 confirmed txs per /address/{addr}/txs/chain page.
@@ -99,6 +100,14 @@ class SyncManager internal constructor(
     private var api: BlockchainExplorerApi? = null
     private var activeSyncConfig: SyncConfig = syncConfigs.first()
 
+    /**
+     * The newest block that the active explorer last reported, or null before it did. It can
+     * be below the stored tip, which stays when an explorer is behind it.
+     */
+    @Volatile
+    internal var explorerTip: BlockInfo? = null
+        private set
+
     // Consecutive incremental-poll failures, used to debounce transient blips so
     // a single dropped poll doesn't surface as SyncState.Error. See
     // INCREMENTAL_FAILURE_TOLERANCE. Reset to 0 on any clean poll and on start().
@@ -169,6 +178,7 @@ class SyncManager internal constructor(
         _syncState.value = SyncState.NotSynced
         consecutiveIncrementalFailures = 0
         addressErrors = emptyList()
+        explorerTip = null
 
         syncJob = scope.launch {
             try {
@@ -266,6 +276,7 @@ class SyncManager internal constructor(
             val configName = config::class.simpleName ?: "Unknown"
             log.i { "Trying sync config ${index + 1}/${syncConfigs.size}: $configName" }
             activeSyncConfig = config
+            explorerTip = null
             fallbackWarnings = warnings.toList()
             api?.close()
             api = buildApi()
@@ -441,11 +452,8 @@ class SyncManager internal constructor(
         val tip = blocks.firstOrNull()
             ?: error("Esplora /blocks returned an empty response; backend may be misconfigured")
         log.i { "Full sync: chain tip height=${tip.height} hash=${tip.id}" }
-        val blockInfo = BlockInfo(
-            height = tip.height,
-            hash = tip.id,
-            timestamp = tip.timestamp
-        )
+        val blockInfo = tip.toBlockInfo()
+        explorerTip = blockInfo
 
         var newKeys = publicKeyManager.getExternalPublicKeys() + publicKeyManager.getInternalPublicKeys()
 
@@ -773,6 +781,8 @@ class SyncManager internal constructor(
         return transactionStorage.invalidateConflicts(setOf(tx.txId), spentCoins, inBlock).also { onInvalidated(it) }
     }
 
+    private fun ApiBlock.toBlockInfo() = BlockInfo(height = height, hash = id, timestamp = timestamp)
+
     private suspend fun saveTip(tip: BlockInfo) {
         blockInfoStorage.saveBlockInfo(tip)
         _events.emit(WalletEvent.NewBlock(tip.height, tip.hash, tip.timestamp))
@@ -1034,6 +1044,7 @@ class SyncManager internal constructor(
             } else {
                 null
             }
+            explorerTip = if (blocks == null) lastBlock else blocks.firstOrNull()?.toBlockInfo()
             // An empty list goes to the full sync too, which reports it.
             val tipChanged = blocks != null && blocks.firstOrNull().let { tip ->
                 tip == null || lastBlock == null || (tip.id != lastBlock.hash && tip.height >= lastBlock.height)
