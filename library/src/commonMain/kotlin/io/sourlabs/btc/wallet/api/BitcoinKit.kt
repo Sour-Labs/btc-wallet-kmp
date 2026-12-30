@@ -539,14 +539,6 @@ class BitcoinKit private constructor(
                 blockInfoStorage = storage.blockInfoStorage,
                 confirmationsThreshold = walletConfig.confirmationsThreshold
             )
-            val transactionCreator = TransactionCreator(
-                hdWalletManager = hdWalletManager,
-                publicKeyManager = publicKeyManager,
-                utxoProvider = utxoProvider,
-                addressConverter = addressConverter,
-                transactionStorage = storage.transactionStorage,
-                unspentOutputStorage = storage.unspentOutputStorage,
-            )
             val primarySyncConfig = syncConfig ?: SyncConfig.defaultForNetwork(walletConfig.network)
             val allSyncConfigs = listOf(primarySyncConfig) + fallbackSyncConfigs
             val syncManager = SyncManager(
@@ -556,6 +548,15 @@ class BitcoinKit private constructor(
                 utxoStorage = storage.unspentOutputStorage,
                 blockInfoStorage = storage.blockInfoStorage,
                 syncConfigs = allSyncConfigs
+            )
+            val transactionCreator = TransactionCreator(
+                hdWalletManager = hdWalletManager,
+                publicKeyManager = publicKeyManager,
+                utxoProvider = utxoProvider,
+                addressConverter = addressConverter,
+                transactionStorage = storage.transactionStorage,
+                unspentOutputStorage = storage.unspentOutputStorage,
+                explorerTip = { syncManager.explorerTip },
             )
             val psbtCreator = PsbtCreator(
                 walletConfig = walletConfig,

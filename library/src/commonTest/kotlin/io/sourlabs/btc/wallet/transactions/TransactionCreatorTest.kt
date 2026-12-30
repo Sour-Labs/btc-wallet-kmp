@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.transactions
 
 import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.Transaction
 import io.sourlabs.btc.wallet.api.InvalidAddressException
 import io.sourlabs.btc.wallet.api.InvalidAmountException
 import io.sourlabs.btc.wallet.api.SigningException
@@ -24,6 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 
 /**
  * Covers PR-02 (audit finding C2): after create*() succeeds, the wallet must reflect the
@@ -41,7 +44,7 @@ class TransactionCreatorTest {
     // A well-known external (non-wallet) destination from the BIP-173 test vectors.
     private val externalDestination = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
-    private suspend fun newFixture(): Fixture {
+    private suspend fun newFixture(explorerTip: BlockInfo? = null): Fixture {
         val hd = HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP84, Network.MAINNET)
         val converter = AddressConverter(Network.MAINNET)
         val storage = InMemoryWalletStorage()
@@ -50,7 +53,7 @@ class TransactionCreatorTest {
         // selectable. PR-09 changed confirmations to be derived from the tip
         // rather than stored on each UTXO, so this seeding step replaces the
         // old "confirmations = 6" field on test fixtures.
-        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = 0))
+        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "h", timestamp = Clock.System.now().epochSeconds))
         val pkm = PublicKeyManager(HdWalletKeySource(hd), storage.publicKeyStorage, gapLimit = 20)
         val provider = UnspentOutputProvider(
             storage = storage.unspentOutputStorage,
@@ -64,6 +67,7 @@ class TransactionCreatorTest {
             addressConverter = converter,
             transactionStorage = storage.transactionStorage,
             unspentOutputStorage = storage.unspentOutputStorage,
+            explorerTip = { explorerTip },
         )
         return Fixture(hd, converter, storage, pkm, creator)
     }
@@ -426,10 +430,11 @@ class TransactionCreatorTest {
         )
 
         assertEquals(tx.fee, info.fee, "quoted fee must match the created transaction's fee")
-        assertEquals(tx.transaction.txOut[0].amount.toLong(), info.amount, "quoted amount must match the destination output")
+        val destination = destinationIndex(f, tx)
+        assertEquals(tx.transaction.txOut[destination].amount.toLong(), info.amount, "quoted amount must match the destination output")
         assertEquals(tx.transaction.txOut.size == 2, info.hasChange)
         if (info.hasChange) {
-            assertEquals(tx.transaction.txOut[1].amount.toLong(), info.change, "quoted change must match the change output")
+            assertEquals(tx.transaction.txOut[1 - destination].amount.toLong(), info.change, "quoted change must match the change output")
         }
     }
 
@@ -446,9 +451,104 @@ class TransactionCreatorTest {
 
         val tx = f.creator.create(externalDestination, amount = 30_000, feeRate = 1)
 
-        assertEquals(30_000, tx.transaction.txOut[0].amount.toLong(), "destination gets the exact requested amount")
+        assertEquals(30_000, tx.transaction.txOut[destinationIndex(f, tx)].amount.toLong(), "destination gets the exact requested amount")
         val outputTotal = tx.transaction.txOut.sumOf { it.amount.toLong() }
         assertEquals(tx.fee, 100_000 - outputTotal, "reported fee equals on-chain fee")
+    }
+
+    private fun destinationIndex(f: Fixture, tx: CreatedTransaction): Int {
+        val script = f.converter.addressToScriptPubKey(externalDestination)!!
+        return tx.transaction.txOut.indexOfFirst { it.publicKeyScript.contentEquals(script) }
+    }
+
+    // ─── Output order and lock time (crypto review F11) ───
+
+    /** [create] checks the signatures with the script interpreter, so both orders are valid spends. */
+    @Test
+    fun createRecordsTheRightChangeInBothPositions() = runTest {
+        val positions = List(50) {
+            val f = newFixture()
+            f.publicKeyManager.initialize()
+            val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+            f.storage.unspentOutputStorage.saveUtxo(utxoBoundTo(key, f.converter, 1, 100_000))
+
+            val tx = f.creator.create(externalDestination, amount = 30_000, feeRate = 1)
+
+            val changeIndex = 1 - destinationIndex(f, tx)
+            val changeKey = f.publicKeyManager.getInternalPublicKeys().single { it.isUsed }
+            assertTrue(tx.transaction.txOut[changeIndex].publicKeyScript.contentEquals(f.converter.createScriptPubKey(changeKey)))
+            assertEquals(-30_000 - tx.fee, f.storage.transactionStorage.getTransaction(tx.txId)!!.amount)
+            changeIndex
+        }
+
+        assertEquals(setOf(0, 1), positions.toSet())
+    }
+
+    @Test
+    fun everyTransactionIsLockedToTheTipHeight() = runTest {
+        val builds = listOf<suspend (TransactionCreator, UnspentOutput, Boolean) -> Transaction>(
+            { creator, _, rbf -> creator.create(externalDestination, 30_000, 1, rbfEnabled = rbf).transaction },
+            { creator, utxo, rbf ->
+                creator.createWithUtxos(externalDestination, 30_000, 1, listOf(utxo), rbfEnabled = rbf).transaction
+            },
+            { creator, _, rbf -> creator.createSweep(externalDestination, 1, rbfEnabled = rbf).transaction },
+            { creator, _, rbf -> creator.buildUnsigned(externalDestination, 30_000, 1, rbfEnabled = rbf).transaction },
+        )
+        for (build in builds) {
+            for (rbf in listOf(true, false)) {
+                val f = newFixture()
+                f.publicKeyManager.initialize()
+                val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+                val utxo = utxoBoundTo(key, f.converter, 1, 100_000)
+                f.storage.unspentOutputStorage.saveUtxo(utxo)
+
+                val tx = build(f.creator, utxo, rbf)
+
+                assertEquals(110, tx.lockTime)
+                // The network ignores the lock time if every input has the final sequence.
+                assertTrue(tx.txIn.all { it.sequence < 0xFFFFFFFFL })
+            }
+        }
+    }
+
+    @Test
+    fun theLockTimeIsZeroWhenTheTipIsNotKnown() = runTest {
+        val f = newFixture()
+        f.publicKeyManager.initialize()
+        f.storage.blockInfoStorage.clear()
+        val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+        val utxo = utxoBoundTo(key, f.converter, 1, 100_000)
+
+        // The coin is given, because without a tip none counts as confirmed.
+        val tx = f.creator.createWithUtxos(externalDestination, 30_000, 1, listOf(utxo))
+
+        assertEquals(0, tx.transaction.lockTime)
+    }
+
+    private suspend fun lockTime(storedTip: BlockInfo, explorerTip: BlockInfo?): Long {
+        val f = newFixture(explorerTip)
+        f.publicKeyManager.initialize()
+        f.storage.blockInfoStorage.saveBlockInfo(storedTip)
+        val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+        f.storage.unspentOutputStorage.saveUtxo(utxoBoundTo(key, f.converter, 1, 100_000))
+        return f.creator.create(externalDestination, 30_000, 1).transaction.lockTime
+    }
+
+    private fun tip(height: Int, ageInHours: Int) =
+        BlockInfo(height, hash = "h", timestamp = (Clock.System.now() - ageInHours.hours).epochSeconds)
+
+    @Test
+    fun theLockTimeIsTheLowerOfTheStoredTipAndTheTipOfTheExplorer() = runTest {
+        assertEquals(108, lockTime(tip(110, ageInHours = 0), explorerTip = tip(108, ageInHours = 0)))
+        assertEquals(110, lockTime(tip(110, ageInHours = 0), explorerTip = tip(112, ageInHours = 0)))
+    }
+
+    /** Bitcoin Core also takes 0 when its tip is more than 8 hours old. */
+    @Test
+    fun theLockTimeIsZeroWhenTheTipIsOld() = runTest {
+        assertEquals(110, lockTime(tip(110, ageInHours = 7), explorerTip = null))
+        assertEquals(0, lockTime(tip(110, ageInHours = 9), explorerTip = null))
+        assertEquals(0, lockTime(tip(110, ageInHours = 0), explorerTip = tip(108, ageInHours = 9)))
     }
 
     // ─── Consensus-validity gate (crypto review F4) ───

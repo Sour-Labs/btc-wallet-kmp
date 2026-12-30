@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.utxo
 
 import io.sourlabs.btc.wallet.models.BalanceInfo
+import io.sourlabs.btc.wallet.models.BlockInfo
 import io.sourlabs.btc.wallet.models.ScriptType
 import io.sourlabs.btc.wallet.models.UnspentOutput
 import io.sourlabs.btc.wallet.models.confirmations
@@ -115,7 +116,9 @@ class UnspentOutputProvider(
      * Read the current chain tip from cached block info — null until the
      * first sync completes.
      */
-    private suspend fun currentTipHeight(): Int? = blockInfoStorage.getLastBlockInfo()?.height
+    internal suspend fun currentTip(): BlockInfo? = blockInfoStorage.getLastBlockInfo()
+
+    private suspend fun currentTipHeight(): Int? = currentTip()?.height
 
     /**
      * Check if the wallet has sufficient funds.

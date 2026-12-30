@@ -405,6 +405,25 @@ class SyncManagerReorgTest {
     }
 
     @Test
+    fun eachPollRemembersTheTipOfTheExplorerAlsoWhenItIsBelowTheStoredOne() = runTest {
+        startSynced(Payment(A, 1_000, 90))
+        assertEquals(100, manager.explorerTip?.height)
+
+        tipHeight = 98
+        onePoll()
+        assertEquals(98, manager.explorerTip?.height)
+        assertEquals(100, storage.blockInfoStorage.getLastBlockInfo()?.height)
+
+        tipHeight = 100
+        onePoll()
+        assertEquals(100, manager.explorerTip?.height, "this poll read only the hash of the tip")
+
+        tipHeight = 101
+        onePoll()
+        assertEquals(101, manager.explorerTip?.height)
+    }
+
+    @Test
     fun failedRequestsAloneUndoNoConfirmation() = runTest {
         startSynced(Payment(A, 1_000, 90), Payment(B, 500, 100))
 
