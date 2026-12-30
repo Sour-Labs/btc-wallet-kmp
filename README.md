@@ -14,7 +14,7 @@ Built on top of [ACINQ's bitcoin-kmp](https://github.com/ACINQ/bitcoin-kmp) libr
 - **Watch-Only Wallets** - Create wallets from extended public keys (xpub/ypub/zpub) or output descriptors, including multisig
 - **Hardware Wallet Signing** - Build a PSBT, sign it on the device, then verify and broadcast the result
 - **UTXO Selection** - Multiple selection strategies (automatic, oldest-first, largest-first, privacy-optimized)
-- **Transaction Creation** - Build, sign, and broadcast transactions with RBF support
+- **Transaction Creation** - Build, sign, and broadcast transactions with RBF support, a random change position, and a lock time against fee sniping
 - **Blockchain Sync** - Real-time synchronization via Blockstream, Mempool.space, or custom APIs with automatic fallback
 - **Reactive Events** - StateFlow and SharedFlow for wallet state and events
 - **Custom Storage** - Pluggable storage interface for persistence

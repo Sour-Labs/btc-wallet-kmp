@@ -115,7 +115,7 @@ class UnspentOutputProvider(
      * Read the current chain tip from cached block info — null until the
      * first sync completes.
      */
-    private suspend fun currentTipHeight(): Int? = blockInfoStorage.getLastBlockInfo()?.height
+    internal suspend fun currentTipHeight(): Int? = blockInfoStorage.getLastBlockInfo()?.height
 
     /**
      * Check if the wallet has sufficient funds.

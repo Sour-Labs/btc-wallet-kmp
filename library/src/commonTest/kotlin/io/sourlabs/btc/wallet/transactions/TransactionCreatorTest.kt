@@ -1,6 +1,7 @@
 package io.sourlabs.btc.wallet.transactions
 
 import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.Transaction
 import io.sourlabs.btc.wallet.api.InvalidAddressException
 import io.sourlabs.btc.wallet.api.InvalidAmountException
 import io.sourlabs.btc.wallet.api.SigningException
@@ -426,10 +427,11 @@ class TransactionCreatorTest {
         )
 
         assertEquals(tx.fee, info.fee, "quoted fee must match the created transaction's fee")
-        assertEquals(tx.transaction.txOut[0].amount.toLong(), info.amount, "quoted amount must match the destination output")
+        val destination = destinationIndex(f, tx)
+        assertEquals(tx.transaction.txOut[destination].amount.toLong(), info.amount, "quoted amount must match the destination output")
         assertEquals(tx.transaction.txOut.size == 2, info.hasChange)
         if (info.hasChange) {
-            assertEquals(tx.transaction.txOut[1].amount.toLong(), info.change, "quoted change must match the change output")
+            assertEquals(tx.transaction.txOut[1 - destination].amount.toLong(), info.change, "quoted change must match the change output")
         }
     }
 
@@ -446,9 +448,78 @@ class TransactionCreatorTest {
 
         val tx = f.creator.create(externalDestination, amount = 30_000, feeRate = 1)
 
-        assertEquals(30_000, tx.transaction.txOut[0].amount.toLong(), "destination gets the exact requested amount")
+        assertEquals(30_000, tx.transaction.txOut[destinationIndex(f, tx)].amount.toLong(), "destination gets the exact requested amount")
         val outputTotal = tx.transaction.txOut.sumOf { it.amount.toLong() }
         assertEquals(tx.fee, 100_000 - outputTotal, "reported fee equals on-chain fee")
+    }
+
+    private fun destinationIndex(f: Fixture, tx: CreatedTransaction): Int {
+        val script = f.converter.addressToScriptPubKey(externalDestination)!!
+        return tx.transaction.txOut.indexOfFirst { it.publicKeyScript.contentEquals(script) }
+    }
+
+    // ─── Output order and lock time (crypto review F11) ───
+
+    /** [create] checks the signatures with the script interpreter, so both orders are valid spends. */
+    @Test
+    fun createRecordsTheRightChangeInBothPositions() = runTest {
+        val positions = List(50) {
+            val f = newFixture()
+            f.publicKeyManager.initialize()
+            val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+            f.storage.unspentOutputStorage.saveUtxo(utxoBoundTo(key, f.converter, 1, 100_000))
+
+            val tx = f.creator.create(externalDestination, amount = 30_000, feeRate = 1)
+
+            val changeIndex = 1 - destinationIndex(f, tx)
+            val changeKey = f.publicKeyManager.getInternalPublicKeys().single { it.isUsed }
+            assertTrue(tx.transaction.txOut[changeIndex].publicKeyScript.contentEquals(f.converter.createScriptPubKey(changeKey)))
+            assertEquals(-30_000 - tx.fee, f.storage.transactionStorage.getTransaction(tx.txId)!!.amount)
+            changeIndex
+        }
+
+        assertEquals(setOf(0, 1), positions.toSet())
+    }
+
+    @Test
+    fun everyTransactionIsLockedToTheTipHeight() = runTest {
+        val builds = listOf<suspend (TransactionCreator, UnspentOutput, Boolean) -> Transaction>(
+            { creator, _, rbf -> creator.create(externalDestination, 30_000, 1, rbfEnabled = rbf).transaction },
+            { creator, utxo, rbf ->
+                creator.createWithUtxos(externalDestination, 30_000, 1, listOf(utxo), rbfEnabled = rbf).transaction
+            },
+            { creator, _, rbf -> creator.createSweep(externalDestination, 1, rbfEnabled = rbf).transaction },
+            { creator, _, rbf -> creator.buildUnsigned(externalDestination, 30_000, 1, rbfEnabled = rbf).transaction },
+        )
+        for (build in builds) {
+            for (rbf in listOf(true, false)) {
+                val f = newFixture()
+                f.publicKeyManager.initialize()
+                val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+                val utxo = utxoBoundTo(key, f.converter, 1, 100_000)
+                f.storage.unspentOutputStorage.saveUtxo(utxo)
+
+                val tx = build(f.creator, utxo, rbf)
+
+                assertEquals(110, tx.lockTime)
+                // The network ignores the lock time if every input has the final sequence.
+                assertTrue(tx.txIn.all { it.sequence < 0xFFFFFFFFL })
+            }
+        }
+    }
+
+    @Test
+    fun theLockTimeIsZeroWhenTheTipIsNotKnown() = runTest {
+        val f = newFixture()
+        f.publicKeyManager.initialize()
+        f.storage.blockInfoStorage.clear()
+        val key = f.publicKeyManager.getExternalPublicKeys().minBy { it.index }
+        val utxo = utxoBoundTo(key, f.converter, 1, 100_000)
+
+        // The coin is given, because without a tip none counts as confirmed.
+        val tx = f.creator.createWithUtxos(externalDestination, 30_000, 1, listOf(utxo))
+
+        assertEquals(0, tx.transaction.lockTime)
     }
 
     // ─── Consensus-validity gate (crypto review F4) ───

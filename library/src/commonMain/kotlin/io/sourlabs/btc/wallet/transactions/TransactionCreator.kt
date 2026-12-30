@@ -155,6 +155,13 @@ class TransactionCreator(
             ?: throw InvalidAddressException(toAddress)
 
     /**
+     * The lock time of a new transaction: the height of the last synced chain tip, so that
+     * only a later block can include it. Bitcoin Core does this against fee sniping, so a
+     * lock time of 0 would also help to identify the wallet. It is 0 before the first sync.
+     */
+    private suspend fun tipLockTime(): Long = utxoProvider.currentTipHeight()?.toLong() ?: 0
+
+    /**
      * Up-front validation shared by [create], [createWithUtxos], and
      * [createSweep]: bail with [InvalidAmountException] before doing any UTXO
      * selection or signing work when the request is structurally impossible.
@@ -549,7 +556,8 @@ class TransactionCreator(
             amount = amount,
             feeRate = feeRate,
             rbfEnabled = rbfEnabled,
-            subtractFeeFromAmount = subtractFeeFromAmount
+            subtractFeeFromAmount = subtractFeeFromAmount,
+            lockTime = tipLockTime()
         )
 
         // Build unsigned transaction
@@ -609,7 +617,8 @@ class TransactionCreator(
             amount = amount,
             feeRate = feeRate,
             rbfEnabled = rbfEnabled,
-            subtractFeeFromAmount = subtractFeeFromAmount
+            subtractFeeFromAmount = subtractFeeFromAmount,
+            lockTime = tipLockTime()
         )
 
         // Build unsigned transaction
@@ -659,7 +668,7 @@ class TransactionCreator(
         val inputKeys = publicKeyManager.keysFor(utxos)
 
         // Build sweep transaction
-        val unsignedTx = builder.buildSweep(utxos, toAddress, feeRate, inputKeys, rbfEnabled)
+        val unsignedTx = builder.buildSweep(utxos, toAddress, feeRate, inputKeys, rbfEnabled, tipLockTime())
 
         // Sign transaction
         val signedTx = signer.sign(unsignedTx)
@@ -718,7 +727,8 @@ class TransactionCreator(
             amount = amount,
             feeRate = feeRate,
             rbfEnabled = rbfEnabled,
-            subtractFeeFromAmount = subtractFeeFromAmount
+            subtractFeeFromAmount = subtractFeeFromAmount,
+            lockTime = tipLockTime()
         )
 
         return builder.build(selection, params, changeKey, inputKeys)

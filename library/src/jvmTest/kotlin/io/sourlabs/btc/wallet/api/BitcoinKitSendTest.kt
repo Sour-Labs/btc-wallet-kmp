@@ -244,6 +244,7 @@ class BitcoinKitSendTest {
         assertEquals(posted.single().txid.toString(), txId)
         assertRecorded(posted.single())
         assertEquals(emptyList(), kit.getUnspentOutputs())
+        assertEquals(110, posted.single().lockTime, "the tip height")
     }
 
     @Test
@@ -489,10 +490,10 @@ class BitcoinKitSendTest {
     }
 
     /** Leave the pending entry of a send that never arrived, with its coin freed by a full sync. */
-    private suspend fun leaveAPendingEntry(): String {
+    private suspend fun leaveAPendingEntry(pay: suspend () -> Result<String> = { send() }): String {
         startWithSyncedCoin()
         rejectWith(504, "gateway timeout")
-        assertTrue(send().isFailure)
+        assertTrue(pay().isFailure)
         kit.refresh()
         assertEquals(100_000, kit.getBalance().spendable)
         onBroadcast = { exchange, tx -> exchange.answer(200, tx.txid.toString()) }
@@ -569,20 +570,18 @@ class BitcoinKitSendTest {
 
     @Test
     fun aRetryOfAnInvalidatedTransactionIsPendingUnlessItIsRejected() = test {
-        val lost = leaveAPendingEntry()
+        // Without change, which has a random position, the retry is the same transaction.
+        val lost = leaveAPendingEntry { sendAll() }
         val paid = kit.send(DESTINATION, amount = 40_000, feeRate = 1).getOrThrow()
         relayAndDrop(posted.single { it.txid.toString() == paid })
-        // Only a change address that is free again makes the retry the same transaction.
-        val change = storage.publicKeyStorage.getKeys(isExternal = false).minBy { it.index }
-        storage.publicKeyStorage.saveKey(change.copy(isUsed = false))
 
         rejectWith(400, """sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}""")
-        assertTrue(send().isFailure)
+        assertTrue(sendAll().isFailure)
         assertEquals(lost, posted.last().txid.toString())
         assertEquals(TransactionStatus.INVALID, kit.getTransaction(lost)?.status)
 
         onBroadcast = { exchange, tx -> exchange.answer(200, tx.txid.toString()) }
-        assertEquals(lost, send().getOrThrow())
+        assertEquals(lost, sendAll().getOrThrow())
         assertEquals(TransactionStatus.PENDING, kit.getTransaction(lost)?.status)
         kit.refresh()
         assertEquals(emptyList(), kit.getUnspentOutputs(), "the explorer lags behind")

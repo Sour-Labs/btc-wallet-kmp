@@ -2,6 +2,7 @@ package io.sourlabs.btc.wallet.transactions
 
 import fr.acinq.bitcoin.*
 import io.sourlabs.btc.wallet.keys.AddressConverter
+import io.sourlabs.btc.wallet.keys.secureRandomBytes
 import io.sourlabs.btc.wallet.models.ScriptType
 import io.sourlabs.btc.wallet.models.UnspentOutput
 import io.sourlabs.btc.wallet.models.WalletPublicKey
@@ -37,7 +38,7 @@ data class TransactionParams(
     val subtractFeeFromAmount: Boolean = false,
 
     /**
-     * Custom locktime (default 0).
+     * Lock time (default 0). [TransactionCreator] sets the height of the chain tip.
      */
     val lockTime: Long = 0,
 
@@ -94,7 +95,8 @@ class TransactionBuilder(
     private val addressConverter: AddressConverter
 ) {
     /**
-     * Build an unsigned transaction.
+     * Build an unsigned transaction. The destination and change outputs are in random
+     * order, so that the position does not show which one is change.
      *
      * @param selectionResult the UTXO selection result
      * @param params transaction parameters
@@ -152,8 +154,9 @@ class TransactionBuilder(
                 changeKey.scriptType
             )
             val changeAmount = selectionResult.totalInput - sendAmount - selectionResult.fee
-            outputs.add(TxOut(Satoshi(changeAmount), ByteVector(changeScript)))
-            changeOutputIndex = outputs.size - 1
+            // Before or after the destination, which is the only output so far.
+            changeOutputIndex = secureRandomBytes(1)[0].toInt() and 1
+            outputs.add(changeOutputIndex, TxOut(Satoshi(changeAmount), ByteVector(changeScript)))
         }
 
         // Add OP_RETURN output if memo provided
@@ -192,7 +195,8 @@ class TransactionBuilder(
         toAddress: String,
         feeRate: Long,
         inputKeys: List<WalletPublicKey>,
-        rbfEnabled: Boolean = true
+        rbfEnabled: Boolean = true,
+        lockTime: Long = 0
     ): UnsignedTransaction {
         require(utxos.size == inputKeys.size) {
             "Number of input keys must match number of UTXOs"
@@ -232,7 +236,7 @@ class TransactionBuilder(
             version = 2,
             txIn = inputs,
             txOut = outputs,
-            lockTime = 0
+            lockTime = lockTime
         )
 
         return UnsignedTransaction(

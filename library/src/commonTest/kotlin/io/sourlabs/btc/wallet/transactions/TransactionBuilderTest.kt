@@ -1,8 +1,10 @@
 package io.sourlabs.btc.wallet.transactions
 
+import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.Satoshi
+import fr.acinq.bitcoin.TxOut
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.HDWalletManager
 import io.sourlabs.btc.wallet.models.Network
@@ -83,9 +85,41 @@ class TransactionBuilderTest {
         val outputs = unsignedTx.transaction.txOut
 
         assertEquals(2, outputs.size)
-        assertEquals(Satoshi(98_000), outputs[0].amount)
-        assertEquals(Satoshi(10_000), outputs[1].amount)
+        val changeIndex = unsignedTx.changeOutputIndex!!
+        assertEquals(Satoshi(98_000), outputs[1 - changeIndex].amount)
+        assertEquals(Satoshi(10_000), outputs[changeIndex].amount)
         assertEquals(2_000, unsignedTx.fee)
+    }
+
+    /** The memo stays last, and the change index follows the change output (crypto review F11). */
+    @Test
+    fun changeTakesBothPositionsAndItsIndexFollows() {
+        val converter = AddressConverter(Network.MAINNET)
+        val destination = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+        val destinationScript = ByteVector(converter.addressToScriptPubKey(destination)!!)
+        val changeKey = createWalletPublicKey(false, 0)
+        val changeScript = ByteVector(converter.createScriptPubKey(changeKey))
+        val selection = SelectionResult(
+            selectedUtxos = listOf(createUtxo(110_000)),
+            totalInput = 110_000,
+            sendAmount = 98_000,
+            fee = 2_000,
+            change = 10_000
+        )
+        val params = TransactionParams(destination, amount = 98_000, feeRate = 1, memo = byteArrayOf(1, 2, 3))
+
+        val positions = List(200) {
+            val unsignedTx = builder.build(selection, params, changeKey, listOf(createWalletPublicKey(true, 0)))
+            val outputs = unsignedTx.transaction.txOut
+            val changeIndex = unsignedTx.changeOutputIndex!!
+            assertEquals(3, outputs.size)
+            assertEquals(TxOut(Satoshi(10_000), changeScript), outputs[changeIndex])
+            assertEquals(TxOut(Satoshi(98_000), destinationScript), outputs[1 - changeIndex])
+            assertEquals(Satoshi(0), outputs[2].amount)
+            changeIndex
+        }
+
+        assertEquals(setOf(0, 1), positions.toSet())
     }
 
     /**
