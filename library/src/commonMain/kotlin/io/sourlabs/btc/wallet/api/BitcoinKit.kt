@@ -243,7 +243,8 @@ class BitcoinKit private constructor(
      *   transaction, or has it with a status other than [TransactionStatus.PENDING]. So one that
      *   became [TransactionStatus.INVALID], which reserves no coins, stays until [clearData].
      * @throws TransactionRemovalException.KnownToExplorer if the explorer knows the transaction
-     * @throws TransactionRemovalException.ExplorerUnavailable if the explorer could not be asked
+     * @throws TransactionRemovalException.ExplorerUnavailable if the explorer could not be asked,
+     *   or if its chain does not have the last synced block, so that its answer proves nothing
      */
     suspend fun removePendingTransaction(txId: String) {
         log.i { "removePendingTransaction($txId)" }

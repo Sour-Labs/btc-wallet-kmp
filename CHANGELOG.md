@@ -14,11 +14,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   the network, and the next full sync brings its coins back. It used to stay in
   `transactions()` until `clearData()`. The call throws a `TransactionRemovalException` and
   removes nothing when the transaction is not pending, when the explorer knows it, or when the
-  explorer can't be asked. It does not cancel the payment: the signed transaction can still be
-  broadcast until another one spends one of its inputs, so warn the user before you offer it.
-  An `INVALID` transaction can't be removed, and a coin that another pending transaction spends
-  too stays reserved until that one is also removed. In a custom `WalletStorage`, `saveKey` must
-  replace a stored key with the same path, so that a removal can free the change address.
+  explorer can't be asked or does not have the last synced block. It does not cancel the payment:
+  the signed transaction can still be broadcast until another one spends one of its inputs, so
+  warn the user before you offer it. An `INVALID` transaction can't be removed, and a coin that
+  another pending transaction spends too stays reserved until that one is also removed.
 
 ### Changed
 
@@ -80,6 +79,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   `updateImpact(txId, type, amount, fee)`.** It must set these three values of the stored
   transaction, and leave the others as they are. The sync calls it to correct a
   transaction that was stored before the wallet knew all of its keys (see Fixed).
+- **Breaking for a custom `WalletStorage`: `PublicKeyStorage` has a new method,
+  `markAsUnused(path)`.** It must undo `markAsUsed` for the key, and leave its other values as
+  they are. `removePendingTransaction` calls it, so that the change address of the removed
+  transaction can be used again (see Added).
 - **Breaking for a `when` over `WalletEvent` with no `else`: there is a new event,
   `TransactionCorrected(transaction)`.** The sync emits it after each such correction. An app
   that keeps or shows the amounts from `TransactionReceived` must replace them with these.

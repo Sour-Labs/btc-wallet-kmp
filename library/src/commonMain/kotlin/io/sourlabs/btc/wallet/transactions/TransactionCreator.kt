@@ -476,7 +476,7 @@ class TransactionCreator internal constructor(
      *
      * The coins are locked before, so that a process that dies during the broadcast leaves
      * them locked, with a pending entry. That is undone after a failure that proves it. The
-     * keys are marked used only after the broadcast, because the storage has no way to undo it.
+     * keys are marked used only after the broadcast, so that a rejected send leaves no mark to undo.
      */
     private suspend fun broadcast(spend: Spend, submit: suspend (rawTxHex: String) -> Result<String>): Result<String> {
         // Signing does not check for cancellation, and a cancelled HTTP call looks like a

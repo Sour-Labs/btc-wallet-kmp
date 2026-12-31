@@ -1183,6 +1183,7 @@ public abstract interface class io/sourlabs/btc/wallet/storage/PublicKeyStorage 
 	public abstract fun getAllKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getUnusedKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun markAsUnused (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markAsUsed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveKey (Lio/sourlabs/btc/wallet/models/WalletPublicKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveKeys (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

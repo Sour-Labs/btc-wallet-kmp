@@ -373,7 +373,7 @@ class TransactionProcessor internal constructor(
     private var ownScripts: Set<ByteVector>? = null
 
     private suspend fun isOwnScript(scriptPubKey: ByteArray): Boolean {
-        val scripts = ownScripts ?: walletScripts.load().also { ownScripts = it }
+        val scripts = ownScripts ?: walletScripts.load().keys.also { ownScripts = it }
         return ByteVector(scriptPubKey) in scripts
     }
 }

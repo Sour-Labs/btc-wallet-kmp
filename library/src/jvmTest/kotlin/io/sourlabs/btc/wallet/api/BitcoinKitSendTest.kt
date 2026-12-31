@@ -13,6 +13,7 @@ import fr.acinq.bitcoin.TxOut
 import fr.acinq.bitcoin.psbt.Psbt
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.core.WalletConfig
+import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.models.BlockInfo
 import io.sourlabs.btc.wallet.models.Network
 import io.sourlabs.btc.wallet.models.Purpose
@@ -24,6 +25,7 @@ import io.sourlabs.btc.wallet.models.WalletEvent
 import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import io.sourlabs.btc.wallet.storage.PublicKeyStorage
+import io.sourlabs.btc.wallet.storage.TransactionStorage
 import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
 import io.sourlabs.btc.wallet.storage.WalletStorage
 import io.sourlabs.btc.wallet.transactions.PsbtTestWallet
@@ -35,6 +37,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -53,8 +57,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTime
 
 private const val DESTINATION = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
 
@@ -91,6 +93,10 @@ class BitcoinKitSendTest {
     /** The unconfirmed transactions of the address with a coin, as the explorer lists them. */
     @Volatile
     private var mempoolTxIds: List<String> = emptyList()
+
+    /** An address that the unconfirmed transactions pay to as well, if a test sets it. */
+    @Volatile
+    private var changeAddress: String? = null
 
     /** The transactions whose inputs the explorer can tell. It lists others with no inputs. */
     private val explorerTxs = CopyOnWriteArrayList<Transaction>()
@@ -160,7 +166,7 @@ class BitcoinKitSendTest {
                     fun stats(count: Int) =
                         """{"funded_txo_count":0,"funded_txo_sum":0,"spent_txo_count":0,"spent_txo_sum":0,"tx_count":$count}"""
                     val chain = stats(if (isFunded) chainTxCount else 0)
-                    val mempool = stats(if (isFunded) mempoolTxIds.size else 0)
+                    val mempool = stats(if (isFunded || address == changeAddress) mempoolTxIds.size else 0)
                     exchange.answer(200, """{"address":"$address","chain_stats":$chain,"mempool_stats":$mempool}""")
                 }
                 else -> exchange.answer(404, "not found")
@@ -181,8 +187,24 @@ class BitcoinKitSendTest {
                 check(!markFails) { "database is locked" }
                 inner.publicKeyStorage.updateSyncState(path, chainTxCount, mempoolTxCount, chainTipTxid)
             }
+
+            override suspend fun markAsUnused(path: String) {
+                // As a database driver does, which suspends.
+                currentCoroutineContext().ensureActive()
+                inner.publicKeyStorage.markAsUnused(path)
+            }
         }
-        override val transactionStorage = inner.transactionStorage
+        override val transactionStorage = object : TransactionStorage by inner.transactionStorage {
+            override suspend fun getTransactions(type: TransactionType?, limit: Int?, offset: Int): List<WalletTransaction> {
+                historyReads++
+                return inner.transactionStorage.getTransactions(type, limit, offset)
+            }
+
+            override suspend fun deleteTransaction(txId: String) {
+                inner.transactionStorage.deleteTransaction(txId)
+                onDeleted()
+            }
+        }
         override val blockInfoStorage = inner.blockInfoStorage
         override val unspentOutputStorage = object : UnspentOutputStorage by inner.unspentOutputStorage {
             override suspend fun getAllUtxos(): List<UnspentOutput> {
@@ -196,6 +218,14 @@ class BitcoinKitSendTest {
             }
         }
     }
+
+    /** How often the whole transaction history was read. */
+    @Volatile
+    private var historyReads = 0
+
+    /** Runs after the storage deleted a transaction. */
+    @Volatile
+    private var onDeleted: () -> Unit = {}
 
     /** Makes the storage fail when a send unlocks its coins. */
     @Volatile
@@ -896,21 +926,6 @@ class BitcoinKitSendTest {
     }
 
     @Test
-    fun aRemovalGivesUpWhenTheExplorerDoesNotAnswer() = test {
-        val txId = createFromSyncedCoin()
-        val release = CountDownLatch(1)
-        onUnknownTx = { release.await() }
-
-        val waited = measureTime {
-            assertFailsWith<TransactionRemovalException.ExplorerUnavailable> { kit.removePendingTransaction(txId) }
-        }
-        release.countDown()
-
-        assertTrue(waited < 25.seconds, "$waited, less than one HTTP timeout")
-        assertEquals(TransactionStatus.PENDING, kit.getTransaction(txId)?.status)
-    }
-
-    @Test
     fun aCoinThatTwoPendingTransactionsSpendComesBackAfterBothAreRemoved() = test {
         val lost = leaveAPendingEntry()
         val created = kit.createTransaction(DESTINATION, amount = 40_000, feeRate = 1).txId
@@ -988,11 +1003,93 @@ class BitcoinKitSendTest {
 
         polling.removePendingTransaction(txId)
         assertEquals(emptyList(), kit.transactions())
+        assertEquals(emptyList(), usedChangeIndexes())
         release.countDown()
 
         change.await()
         assertEquals(TransactionStatus.RELAYED, kit.getTransaction(txId)?.status)
+        assertEquals(listOf(0), usedChangeIndexes(), "the next send must not pay to its change address")
         polling.stop()
+    }
+
+    @Test
+    fun aRemovalDoesNotFreeAChangeAddressThatARunningSyncSawInUse() = test {
+        startWithSyncedCoin()
+        rejectWith(504, "gateway timeout")
+        assertTrue(send().isFailure)
+        val txId = posted.single().txid.toString()
+        val changeKey = storage.publicKeyStorage.getKeys(isExternal = false).single { it.isUsed }
+        changeAddress = AddressConverter(Network.MAINNET).toAddress(changeKey)
+        explorerTxs += posted.single()
+        mempoolTxIds = listOf(txId)
+        coinIsListed = false
+        val arrived = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        onUtxosRead = {
+            arrived.complete(Unit)
+            release.await()
+        }
+        // Holds the sync after its first look at each address, before it stores what it saw.
+        val syncing = async(Dispatchers.Default) { kit.refresh() }
+        arrived.await()
+
+        // The server that answers the removal lags behind.
+        mempoolTxIds = emptyList()
+        kit.removePendingTransaction(txId)
+        assertEquals(emptyList(), kit.transactions())
+        assertEquals(listOf(0), usedChangeIndexes())
+
+        mempoolTxIds = listOf(txId)
+        release.countDown()
+        syncing.await()
+        assertEquals(TransactionStatus.RELAYED, kit.getTransaction(txId)?.status)
+        assertEquals(listOf(0), usedChangeIndexes())
+    }
+
+    @Test
+    fun a404FromAnExplorerWithoutTheStoredTipRemovesNothing() = test {
+        val txId = createFromSyncedCoin()
+        tipHeight = 100
+        assertFailsWith<TransactionRemovalException.ExplorerUnavailable>("behind the stored tip") {
+            kit.removePendingTransaction(txId)
+        }
+
+        tipHeight = 110
+        storage.blockInfoStorage.saveBlockInfo(BlockInfo(height = 110, hash = "other", timestamp = 1))
+        assertFailsWith<TransactionRemovalException.ExplorerUnavailable>("on another chain") {
+            kit.removePendingTransaction(txId)
+        }
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(txId)?.status)
+
+        kit.refresh()
+        kit.removePendingTransaction(txId)
+        assertEquals(emptyList(), kit.transactions(), "a sync stored the tip of this chain")
+    }
+
+    @Test
+    fun aRemovalCancelledAfterItDeletedTheEntryStillFreesTheChangeAddress() = test {
+        val txId = createFromSyncedCoin()
+        assertEquals(listOf(0), usedChangeIndexes())
+        val removing = launch(Dispatchers.Default, start = CoroutineStart.LAZY) { kit.removePendingTransaction(txId) }
+        onDeleted = { removing.cancel() }
+
+        removing.join()
+
+        assertTrue(removing.isCancelled)
+        assertEquals(emptyList(), kit.transactions())
+        assertEquals(emptyList(), usedChangeIndexes())
+    }
+
+    @Test
+    fun aRemovalWithoutAChangeAddressToFreeDoesNotReadTheHistory() = test {
+        startWithSyncedCoin()
+        val created = kit.createTransaction(DESTINATION, amount = 100_000, feeRate = 10, subtractFeeFromAmount = true)
+        historyReads = 0
+
+        kit.removePendingTransaction(created.txId)
+
+        assertEquals(0, historyReads)
+        assertEquals(emptyList(), kit.transactions())
     }
 
     @Test

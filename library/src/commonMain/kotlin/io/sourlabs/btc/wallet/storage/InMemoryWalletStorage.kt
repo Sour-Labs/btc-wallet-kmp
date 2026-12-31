@@ -57,6 +57,12 @@ private class InMemoryPublicKeyStorage : PublicKeyStorage {
         }
     }
 
+    override suspend fun markAsUnused(path: String): Unit = mutex.withLock {
+        keys[path]?.let { key ->
+            keys[path] = key.copy(isUsed = false)
+        }
+    }
+
     override suspend fun updateSyncState(
         path: String,
         chainTxCount: Int,

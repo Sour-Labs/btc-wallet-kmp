@@ -92,7 +92,10 @@ sealed class TransactionRemovalException(
         val txId: String
     ) : TransactionRemovalException("The explorer knows transaction $txId")
 
-    /** No sync is running, or the explorer did not say whether it knows the transaction. */
+    /**
+     * No sync is running, or the explorer did not say whether it knows the transaction. Also
+     * when it does not know it, but its chain does not have the last synced block either.
+     */
     class ExplorerUnavailable(
         val txId: String,
         cause: Throwable? = null

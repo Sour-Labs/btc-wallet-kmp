@@ -7,7 +7,7 @@ import io.sourlabs.btc.wallet.models.WalletPublicKey
  */
 interface PublicKeyStorage {
     /**
-     * Save a public key to storage, in place of a stored one with the same path.
+     * Save a public key to storage.
      */
     suspend fun saveKey(key: WalletPublicKey)
 
@@ -46,6 +46,12 @@ interface PublicKeyStorage {
      * Mark a key as used.
      */
     suspend fun markAsUsed(path: String)
+
+    /**
+     * Mark a key as unused again, and leave its other values as they are. The wallet calls it
+     * for the change address of a pending transaction that was removed.
+     */
+    suspend fun markAsUnused(path: String)
 
     /**
      * Persist the per-address sync state used by the delta-fetch algorithm.

@@ -349,7 +349,7 @@ try {
 } catch (e: TransactionRemovalException.KnownToExplorer) {
     println("The network has it, so it can still confirm")
 } catch (e: TransactionRemovalException.ExplorerUnavailable) {
-    println("The explorer could not be asked, or no sync is running")
+    println("The explorer could not be asked or is behind, or no sync is running")
 }
 ```
 

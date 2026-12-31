@@ -133,7 +133,7 @@ When verifying features as part of a pipeline:
 
 ## Lessons
 - To test a full sync with no network, give `SyncManager`'s internal constructor a `newHttpClient` that returns a `MockEngine` client. `SyncManagerGapConvergenceTest` has an explorer with used addresses.
-- A full sync skips an address whose transaction counts did not change. Code that changes UTXOs locally must do it in `PublicKeyManager.changeCoins`: its `reread` makes the next full sync read the coins again, and it stops a running sync from storing an older read. That read frees a locked coin, but it does not bring back a deleted coin that a `PENDING` transaction spends.
+- A full sync skips an address whose transaction counts did not change. Code that changes UTXOs locally must do it in `PublicKeyManager.changeCoins`: its `reread` makes the next full sync read the coins again, and it stops a running sync from storing an older read. A change that must not happen without that mark calls `markToReread` inside `withCoinsLock` instead. That read frees a locked coin, but it does not bring back a deleted coin that a `PENDING` transaction spends.
 - To test `BitcoinKit` itself with no network, point `SyncConfig.CustomApi` at a JDK `HttpServer` in `jvmTest`, as `BitcoinKitSendTest` does.
 - `advanceTimeBy` can return before a poll ends, because `MockEngine` answers on its own dispatcher. Hold each poll at its first request (`/blocks/tip/hash`) instead, as `onePoll` in `SyncManagerReorgTest` does.
 - Each poll reads the unread addresses again, also without a new block. A test that needs `failedAddresses` to stay above 0 over a poll must keep those addresses failing.
