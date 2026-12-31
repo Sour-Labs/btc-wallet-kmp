@@ -131,6 +131,13 @@ class SyncManager internal constructor(
     // Shared by all address reads. Used only under syncMutex.
     private val walletScripts = WalletScripts(publicKeyManager, addressConverter)
 
+    /** What the last read of an address left open: the [txIds] whose stored amount it could not check. */
+    private class OpenAmounts(val chainTxCount: Int, val chainTipTxid: String?, val txIds: Set<String>)
+
+    // By key path. Storage says that these addresses have no recorded history, so that a sync
+    // after a restart reads it all again. Until then, only the open transactions are needed.
+    private val openAmounts = mutableMapOf<String, OpenAmounts>()
+
     // Held by the start sync with all its fallbacks, by each poll and by each refresh(),
     // for all that they do to the state and the client. So none of them sees or changes
     // the half-done work of another.
@@ -181,6 +188,8 @@ class SyncManager internal constructor(
         _syncState.value = SyncState.NotSynced
         consecutiveIncrementalFailures = 0
         addressErrors = emptyList()
+        // Storage can have been cleared since the last run.
+        openAmounts.clear()
         explorerTip = null
 
         syncJob = scope.launch {
@@ -458,7 +467,8 @@ class SyncManager internal constructor(
         val blockInfo = tip.toBlockInfo()
         explorerTip = blockInfo
 
-        var newKeys = publicKeyManager.getExternalPublicKeys() + publicKeyManager.getInternalPublicKeys()
+        var newKeys = (publicKeyManager.getExternalPublicKeys() + publicKeyManager.getInternalPublicKeys())
+            .map { withOpenCursor(it) }
 
         // At a new tip, no address is read yet. Say so in storage before the tip is
         // saved, so that a sync that is cancelled or killed halfway still shows. The
@@ -477,6 +487,9 @@ class SyncManager internal constructor(
                 // can have moved, unknown transactions can now be below it, so forget it.
                 val forgetTxs = key.lastSyncedChainTipTxid in check.suspectTxIds
                 publicKeyManager.markUnread(key.path, forgetTxs)
+                if (forgetTxs) openAmounts[key.path]?.let {
+                    openAmounts[key.path] = OpenAmounts(it.chainTxCount, chainTipTxid = null, it.txIds)
+                }
                 // After a reorg, the counts can be the same while the transactions are not.
                 if (!isKept || forgetTxs) key.copy(lastSyncedChainTxCount = UNREAD_TX_COUNT) else key
             }
@@ -501,8 +514,8 @@ class SyncManager internal constructor(
         val seenPaths = mutableSetOf<String>()
         val probed = mutableListOf<Pair<WalletPublicKey, AddressResponse>>()
         val errors = mutableListOf<Exception>()
-        // Whether a failed probe can hide a used address, and so the keys behind it.
-        var gapUnknown = false
+        // The keys not known to be used whose probe failed.
+        val unknownKeys = mutableListOf<WalletPublicKey>()
         var passes = 0
         while (newKeys.isNotEmpty()) {
             if (passes == MAX_GAP_PASSES) {
@@ -540,7 +553,7 @@ class SyncManager internal constructor(
                     throw e
                 } catch (e: Exception) {
                     errors += e
-                    if (!key.isUsed) gapUnknown = true
+                    if (!key.isUsed) unknownKeys += key
                     log.w(e) { "Address probe failed for $address (${key.path}); continuing" }
                     markUnread(key)
                 }
@@ -553,8 +566,10 @@ class SyncManager internal constructor(
             newKeys.forEach { markUnread(it) }
         }
 
-        // After the pass limit, newKeys holds the keys that were not probed.
-        val knowsAllKeys = !gapUnknown && newKeys.isEmpty()
+        // After the pass limit, newKeys holds the keys that were not probed. An explorer that is
+        // behind the stored tip can report a used address as unused.
+        val isBehind = storedTip != null && tip.height < storedTip.height
+        val knowsAllKeys = newKeys.isEmpty() && !isBehind && !canHideKeys(unknownKeys)
 
         for ((i, entry) in probed.withIndex()) {
             val (key, addressInfo) = entry
@@ -602,6 +617,17 @@ class SyncManager internal constructor(
             "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
                 "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
         }
+    }
+
+    /**
+     * Whether one of [unknownKeys], whose probe failed, can have keys behind it that are not
+     * derived. One below the last used key of its chain has none: the gap counts from that key.
+     */
+    private suspend fun canHideKeys(unknownKeys: List<WalletPublicKey>): Boolean {
+        if (unknownKeys.isEmpty()) return false
+        val unknownPaths = unknownKeys.map { it.path }.toSet()
+        val used = publicKeyManager.getAllPublicKeys().filter { it.isUsed && it.path !in unknownPaths }
+        return unknownKeys.any { key -> used.none { it.isExternal == key.isExternal && it.index > key.index } }
     }
 
     /** What a full sync knows about the block of the stored tip. */
@@ -780,10 +806,66 @@ class SyncManager internal constructor(
 
     /** Store the type, amount and fee of [new] for the stored transaction [old], and report it. */
     private suspend fun correctTransaction(old: WalletTransaction, new: WalletTransaction) {
-        log.i { "Corrected txId=${new.txId}: ${old.type} ${old.amount} sat → ${new.type} ${new.amount} sat" }
-        transactionStorage.updateImpact(new.txId, new.type, new.amount, new.fee)
         // Read again: its status can have changed too.
-        transactionStorage.getTransaction(new.txId)?.let { _events.emit(WalletEvent.TransactionCorrected(it)) }
+        val row = transactionStorage.getTransaction(new.txId) ?: return
+        // No later sync reports a corrected row, so stop() must not come between the two.
+        withContext(NonCancellable) {
+            transactionStorage.updateImpact(new.txId, new.type, new.amount, new.fee)
+            _events.emit(
+                WalletEvent.TransactionCorrected(row.copy(type = new.type, amount = new.amount, fee = new.fee))
+            )
+        }
+        log.i { "Corrected txId=${new.txId}: ${old.type} ${old.amount} sat → ${new.type} ${new.amount} sat" }
+    }
+
+    /** [key] with the real count and cursor of its last read, if that left amounts open. */
+    private fun withOpenCursor(key: WalletPublicKey): WalletPublicKey {
+        val open = openAmounts[key.path] ?: return key
+        // Another count than the 0 of recordRead() asks for a new read, so keep it.
+        val count = if (key.lastSyncedChainTxCount == 0) open.chainTxCount else key.lastSyncedChainTxCount
+        return key.copy(lastSyncedChainTxCount = count, lastSyncedChainTipTxid = open.chainTipTxid)
+    }
+
+    /** Record a read of the address of [path] that left the amounts of [openTxIds] unchecked. */
+    private suspend fun recordRead(
+        path: String,
+        chainTxCount: Int,
+        mempoolTxCount: Int,
+        chainTipTxid: String?,
+        openTxIds: Set<String>
+    ) {
+        if (openTxIds.isEmpty()) {
+            publicKeyManager.recordSyncState(path, chainTxCount, mempoolTxCount, chainTipTxid)
+            openAmounts.remove(path)
+        } else {
+            log.i { "The amounts of ${openTxIds.size} transactions of $path wait for a later sync" }
+            publicKeyManager.recordSyncState(path, chainTxCount = 0, mempoolTxCount, chainTipTxid = null)
+            openAmounts[path] = OpenAmounts(chainTxCount, chainTipTxid, openTxIds)
+        }
+    }
+
+    /**
+     * Get the transactions [txIds], up to the first that the explorer does not give with all its
+     * prevouts. So an explorer that never does costs one request per address in each sync.
+     */
+    private suspend fun getCompleteTransactions(
+        currentApi: BlockchainExplorerApi,
+        txIds: Collection<String>
+    ): List<ApiTransaction> {
+        val complete = mutableListOf<ApiTransaction>()
+        for (txId in txIds) {
+            val tx = try {
+                currentApi.getTransaction(txId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.w(e) { "Could not get txId=$txId to check its amount" }
+                break
+            }
+            if (!tx.hasAllPrevouts) break
+            complete += tx
+        }
+        return complete
     }
 
     /** Report the transactions that became invalid, given as they were [before]. */
@@ -888,8 +970,9 @@ class SyncManager internal constructor(
      * from before the spend. It is then dropped, and the address is read again.
      *
      * A stored transaction whose amount differs by the keys known now is corrected only if this
-     * sync [knowsAllKeys]. Otherwise the stored amount can be the right one, from a time when the
-     * wallet knew more keys, so the address is recorded as never read, for a later sync to decide.
+     * sync [knowsAllKeys] and the answer has all prevouts. Otherwise the stored amount can be the
+     * right one, so it stays open: a later sync that knows all keys asks for that transaction. A
+     * restart forgets which ones are open, so storage has the address as never read until then.
      */
     private suspend fun syncAddress(
         currentApi: BlockchainExplorerApi,
@@ -934,11 +1017,13 @@ class SyncManager internal constructor(
         // the condition self-clears once reconciliation has run.
         val hasStaleUtxos = key.isUsed && prevTip == null &&
             utxoStorage.getUtxosForKey(key.path).isNotEmpty()
-        if (!chainChanged && !mempoolChanged && curMempool == 0 && !hasStaleUtxos) {
+        val prevOpen = openAmounts[key.path]?.txIds.orEmpty()
+        val canCheckOpen = knowsAllKeys && prevOpen.isNotEmpty()
+        if (!chainChanged && !mempoolChanged && curMempool == 0 && !hasStaleUtxos && !canCheckOpen) {
             log.d { "syncAddress $address: unchanged (chain=$curChain, mempool=$curMempool), fast path" }
             // Storage can hold UNREAD_TX_COUNT for this key since the sync started.
             return publicKeyManager.storeUnlessSpent(key.path, spends) {
-                publicKeyManager.recordSyncState(key.path, curChain, curMempool, prevTip)
+                recordRead(key.path, curChain, curMempool, prevTip, prevOpen)
             }
         }
         log.d {
@@ -946,7 +1031,7 @@ class SyncManager internal constructor(
                 "mempoolChanged=$mempoolChanged (${prevMempool}→${curMempool}), hasStaleUtxos=$hasStaleUtxos"
         }
 
-        var hasOpenAmount = false
+        val undecided = mutableSetOf<String>()
         val processor = TransactionProcessor(
             walletScripts,
             transactionStorage,
@@ -956,7 +1041,7 @@ class SyncManager internal constructor(
             unsettledTxIds = check.suspectTxIds - check.storedInBlock,
             onStatusChanged = ::onStatusChanged,
             onImpactChanged = { old, new ->
-                if (knowsAllKeys) correctTransaction(old, new) else hasOpenAmount = true
+                if (new != null && knowsAllKeys) correctTransaction(old, new) else undecided += old.txId
             }
         )
 
@@ -1016,10 +1101,13 @@ class SyncManager internal constructor(
             emptyList()
         }
 
+        val allNewTxs = newConfirmed + mempoolTxs
+        val notListed = prevOpen - allNewTxs.map { it.txid }.toSet()
+        val asked = if (knowsAllKeys) getCompleteTransactions(currentApi, notListed) else emptyList()
+
         return publicKeyManager.storeUnlessSpent(key.path, spends) {
             processor.processUtxos(address, utxos, key.path, key.scriptType)
 
-            val allNewTxs = newConfirmed + mempoolTxs
             if (allNewTxs.isNotEmpty()) {
                 log.d {
                     "syncAddress $address: processing ${allNewTxs.size} txs " +
@@ -1034,13 +1122,14 @@ class SyncManager internal constructor(
                 }
             }
 
-            if (hasOpenAmount) log.i { "syncAddress $address: not all keys are known, a later sync checks its amounts" }
-            publicKeyManager.recordSyncState(
-                path = key.path,
-                chainTxCount = if (hasOpenAmount) 0 else curChain,
-                mempoolTxCount = curMempool,
-                chainTipTxid = newTip.takeUnless { hasOpenAmount }
-            )
+            processor.checkAmounts(asked)
+
+            // One in the mempool needs no record: it is listed again until it is in a block, and
+            // then as a new one. The one that the explorer did not give goes last, so that it
+            // does not keep the others waiting.
+            val notChecked = (notListed - asked.map { it.txid }.toSet()).toList()
+            val open = notChecked.drop(1) + notChecked.take(1) + newConfirmed.map { it.txid }.filter { it in undecided }
+            recordRead(key.path, curChain, curMempool, newTip, open.toSet())
             newConfirmed.filter { it.status.confirmed }.mapTo(check.storedInBlock) { it.txid }
         }
     }

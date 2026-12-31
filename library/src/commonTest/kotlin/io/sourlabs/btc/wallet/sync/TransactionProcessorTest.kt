@@ -167,8 +167,8 @@ class TransactionProcessorTest {
             gapLimit = 5,
         )
 
-        /** What the processor reported, as old to new. */
-        val changes = mutableListOf<Pair<WalletTransaction, WalletTransaction>>()
+        /** What the processor reported, as old to new, or to null when it can't tell. */
+        val changes = mutableListOf<Pair<WalletTransaction, WalletTransaction?>>()
 
         /** Read a transaction that spends [own] and [foreign] sats, and pays [change] sats to the wallet. */
         suspend fun process(own: Long, foreign: Long, change: Long, withPrevouts: Boolean = true) {
@@ -203,7 +203,7 @@ class TransactionProcessorTest {
     }
 
     @Test
-    fun aStoredSendWithChangeIsNotReportedAsChangedWithoutItsPrevouts() = runTest {
+    fun aStoredSendWithChangeIsReportedAsUndecidedWithoutItsPrevouts() = runTest {
         val wallet = StoredTransaction()
         wallet.process(own = 1_000_000, foreign = 10_000, change = 400_000)
         assertEquals(TransactionType.OUTGOING, wallet.stored().type)
@@ -211,7 +211,7 @@ class TransactionProcessorTest {
         // Only the change looks like ours now, as if 400,000 sats had come in.
         wallet.process(own = 1_000_000, foreign = 10_000, change = 400_000, withPrevouts = false)
 
-        assertEquals(emptyList(), wallet.changes)
+        assertEquals(wallet.stored() to null, wallet.changes.single())
     }
 
     @Test
@@ -227,7 +227,7 @@ class TransactionProcessorTest {
         wallet.storage.transactionStorage.saveTransaction(wrong)
         wallet.process(own = 950_000, foreign = 100_000, change = 1_000_000)
 
-        assertEquals(listOf(wrong to right), wallet.changes)
+        assertEquals(wrong to right, wallet.changes.single())
     }
 
     @Test
@@ -263,10 +263,10 @@ class TransactionProcessorTest {
     }
 
     /**
-     * Anchors PR-10 (audit finding H9). The pre-PR-10 findWalletKey path called
-     * createScriptPubKey for every wallet key on every P2SH / P2TR vout lookup,
-     * making the per-tx cost O(keys × vouts). After PR-10 the processor builds a
-     * scriptPubKey index once per address and then does O(1) map lookups.
+     * Anchors PR-10 (audit finding H9). The lookup of a vout once called
+     * createScriptPubKey for every wallet key, making the per-tx cost
+     * O(keys × vouts). Now [WalletScripts] derives the script of each key once,
+     * and the processor looks each vout up in that set.
      *
      * With 20 keys and 8 vouts hitting the script-pubkey path, the old code would
      * call createScriptPubKey at least 20 × 8 = 160 times. The new code calls it
@@ -274,7 +274,7 @@ class TransactionProcessorTest {
      * critically NOT proportional to the vout count.
      */
     @Test
-    fun findWalletKeyDoesNotRescanKeysPerVout() = runTest {
+    fun theProcessorDoesNotDeriveTheScriptsAgainForEachVout() = runTest {
         val hd = HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP49, Network.MAINNET)
         val converter = CountingAddressConverter(Network.MAINNET)
         val storage = InMemoryWalletStorage()

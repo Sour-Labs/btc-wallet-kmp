@@ -32,9 +32,10 @@ class TransactionProcessor internal constructor(
     // Called after each change of a stored transaction's status.
     private val onStatusChanged: suspend (txId: String, old: TransactionStatus, new: TransactionStatus) -> Unit,
     // Called with a stored transaction whose type or amount differs by the keys known now, and
-    // with what it would be. Those keys can also be fewer than when it was stored, so the
-    // caller decides whether to correct it. Null skips the comparison.
-    private val onImpactChanged: (suspend (old: WalletTransaction, new: WalletTransaction) -> Unit)?
+    // with what it would be, or null when the explorer's answer can't tell. Those keys can also
+    // be fewer than when it was stored, so the caller decides whether to correct it. Without
+    // this callback, nothing is compared.
+    private val onImpactChanged: (suspend (old: WalletTransaction, new: WalletTransaction?) -> Unit)?
 ) {
     constructor(
         publicKeyManager: PublicKeyManager,
@@ -81,6 +82,14 @@ class TransactionProcessor internal constructor(
         }
 
         return processedTxs
+    }
+
+    /** Compare the stored amounts of [transactions] with the keys known now, and change nothing else. */
+    internal suspend fun checkAmounts(transactions: List<ApiTransaction>) {
+        val report = onImpactChanged ?: return
+        for (apiTx in transactions) {
+            transactionStorage.getTransaction(apiTx.txid)?.let { reportChangedImpact(apiTx, it, report) }
+        }
     }
 
     /**
@@ -220,14 +229,17 @@ class TransactionProcessor internal constructor(
         )
     }
 
-    /** Call [report] if [apiTx], stored as [existing], has another type or amount by the keys known now. */
+    /**
+     * Call [report] if [apiTx], stored as [existing], has another type or amount by the keys
+     * known now, or if that can't be told.
+     */
     private suspend fun reportChangedImpact(
         apiTx: ApiTransaction,
         existing: WalletTransaction,
-        report: suspend (old: WalletTransaction, new: WalletTransaction) -> Unit
+        report: suspend (old: WalletTransaction, new: WalletTransaction?) -> Unit
     ) {
-        // Without every prevout, an input of ours can be missing from the impact.
-        if (apiTx.vin.any { !it.isCoinbase && it.prevout == null }) return
+        // An input of ours can be missing from the impact then, also when the amounts are equal.
+        if (!apiTx.hasAllPrevouts) return report(existing, null)
         val impact = walletImpact(apiTx) ?: return
         if (impact.type != existing.type || impact.amount != existing.amount) {
             report(existing, existing.copy(type = impact.type, amount = impact.amount, fee = impact.fee))
@@ -358,10 +370,14 @@ class TransactionProcessor internal constructor(
      * The whole script must match, not only a pubkey hash in it: the wallet scans
      * one script type, so a coin sent to the same key under another type has left it.
      */
-    private var ownScripts: Set<String>? = null
+    private var ownScripts: Set<ByteVector>? = null
 
     private suspend fun isOwnScript(scriptPubKey: ByteArray): Boolean {
         val scripts = ownScripts ?: walletScripts.load().also { ownScripts = it }
-        return scriptPubKey.toHexKey() in scripts
+        return ByteVector(scriptPubKey) in scripts
     }
 }
+
+/** Whether the explorer gave the coin behind each input. */
+internal val ApiTransaction.hasAllPrevouts: Boolean
+    get() = vin.all { it.isCoinbase || it.prevout != null }

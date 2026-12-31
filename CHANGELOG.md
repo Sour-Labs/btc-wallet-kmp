@@ -71,6 +71,8 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - **Breaking for a `when` over `WalletEvent` with no `else`: there is a new event,
   `TransactionCorrected(transaction)`.** The sync emits it after each such correction. An app
   that keeps or shows the amounts from `TransactionReceived` must replace them with these.
+  A slow collector can miss events, so an app that keeps its own copy must also read
+  `transactions()` again each time that `syncState` becomes `Synced`.
 - A poll now asks for `/blocks/tip/hash`, and for `/blocks` only when the hash changed. A
   `SyncConfig.CustomApi` server must serve it, as Esplora and mempool.space do. It should
   serve `/block-height/{height}` too: without it, a sync after more than 10 blocks reads the
@@ -171,8 +173,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   could keep its change counted as spent, or a spend could show as incoming.
   When a failed request hides a used address, a transaction can still be stored wrong. The
   later sync that finds the missing key now corrects its type, amount and fee, and emits
-  `TransactionCorrected`, not a second `TransactionReceived`. A sync in which a failed request
-  can still hide a used address corrects nothing: the next one that finds them all does.
+  `TransactionCorrected`, not a second `TransactionReceived`. A sync corrects nothing
+  when it can still miss a used address, because of a failed request or an explorer that is
+  behind the stored tip: the next one that finds them all does.
   Transactions that an earlier version stored wrong stay as they are, unless a sync reads
   them again. To correct them all, call `clearData()` and then `start()`, which reads the
   whole history again.

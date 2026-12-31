@@ -474,6 +474,8 @@ wallet.events.collect { event ->
 }
 ```
 
+A slow collector can miss events: the stream drops the oldest ones when its buffer is full. If your app keeps its own copy of the history, read `transactions()` again each time that `syncState` becomes `Synced`.
+
 ## Custom Storage
 
 By default, the library uses in-memory storage. For persistence, implement the `WalletStorage` interface:
