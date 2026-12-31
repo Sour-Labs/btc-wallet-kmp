@@ -27,8 +27,9 @@ sealed interface SyncMode {
      * [io.sourlabs.btc.wallet.models.SyncState.Synced] immediately so callers
      * can treat the kit as ready without waiting on a full scan. Its
      * `failedAddresses` is above 0 when the last full sync did not read every
-     * address, or when none has run on this storage. When the storage cannot be
-     * read, the state is `Error` until a poll succeeds.
+     * address, or when none has run on this storage. The polls then read what is
+     * missing. When the storage cannot be read, the state is `Error` until a poll
+     * succeeds.
      *
      * If polling later detects a new block, the library still falls back to a
      * full sync to catch up.
