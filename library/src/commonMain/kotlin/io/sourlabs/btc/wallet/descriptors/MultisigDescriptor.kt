@@ -9,9 +9,10 @@ import io.sourlabs.btc.wallet.models.Purpose
  *
  * Currently supports `wsh(sortedmulti(M, KEY1, ..., KEYN))` — the format Bitkey,
  * Sparrow, BlueWallet, and most modern M-of-N watch-only setups emit. Each key
- * is an account-level xpub with an optional `[fingerprint/path]` key-origin
- * preamble and a shared derivation suffix (the receive-only or multipath
- * form). All keys must share the same network and suffix.
+ * is an xpub at any depth (often a BIP-48 key, `m/48'/0'/0'/2'`) with an
+ * optional `[fingerprint/path]` key-origin preamble and a shared derivation
+ * suffix (the receive-only or multipath form). All keys must share the same
+ * network and suffix.
  *
  * Single-key descriptors (`pkh`, `wpkh`, `sh(wpkh)`, `tr`) are modelled
  * separately in [Descriptor]. [OutputDescriptor] is the umbrella entry point

@@ -288,7 +288,7 @@ class HDWalletManager private constructor(
          *
          * @throws WalletInitializationException as [fromDescriptor] does. For multisig,
          *   every cosigner's key must be valid and fit the descriptor's network, but
-         *   only the first one must be at account depth.
+         *   it can be at any depth, e.g. a BIP-48 key at `m/48'/0'/0'/2'`.
          */
         fun fromOutputDescriptor(descriptor: OutputDescriptor): HDWalletManager =
             when (descriptor) {
@@ -297,16 +297,17 @@ class HDWalletManager private constructor(
             }
 
         private fun fromMultisigPlaceholder(descriptor: MultisigDescriptor): HDWalletManager {
-            val cosigners = descriptor.keys.map { it.extendedPublicKey }
             // Addresses derive from every cosigner, so a bad one must fail here and not in
             // the first sync. The parser decodes them too, but a descriptor built by hand
-            // skips it. The depth is free: the descriptor's path starts at the key.
-            cosigners.drop(1).forEach { decodePublicKeyFor(descriptor.network, it) }
-            return watchOnly(
-                extendedPublicKey = cosigners.first(),
+            // skips it. The depth is free: the descriptor's path starts at the key, and
+            // BIP-48 keys are at depth 4.
+            val cosigners = descriptor.keys.map { decodePublicKeyFor(descriptor.network, it.extendedPublicKey) }
+            return HDWalletManager(
+                accountPrivateKey = null,
+                accountPublicKey = cosigners.first(),
                 purpose = descriptor.purpose,
                 network = descriptor.network,
-                account = descriptor.account,
+                account = descriptor.account
             )
         }
 
