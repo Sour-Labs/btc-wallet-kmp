@@ -468,6 +468,8 @@ class SyncManagerPartialSyncTest {
             val refresh = launch { manager.refresh() }
             third.reached.await()
             assertIs<SyncState.Syncing>(manager.syncState.value)
+            // A poll that waits for the refresh can run at once, and must not read what is left.
+            allAddressesFail = true
             refresh.cancelAndJoin()
         }
         cancelRefreshAtThirdAddress()
@@ -476,6 +478,7 @@ class SyncManagerPartialSyncTest {
 
         // At a new block, no address counts as read until all are probed.
         onRequest = {}
+        allAddressesFail = false
         manager.start(backgroundScope, SyncMode.Continuous)
         manager.awaitSynced()
         height++

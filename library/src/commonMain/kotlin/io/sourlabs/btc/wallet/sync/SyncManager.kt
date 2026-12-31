@@ -122,9 +122,13 @@ class SyncManager internal constructor(
     // PublicKeyStorage lost it.
     private var addressErrors: Map<String, Exception> = emptyMap()
 
-    // True when storage failed while restoreState() counted the unread addresses, so the
-    // warnings of the current Synced can miss some. The next clean poll counts them again.
+    // True when the unread addresses changed, or storage failed while restoreState() counted
+    // them, and no Synced shows it yet. The next clean poll counts them again.
     private var warningsOutdated = false
+
+    // True from before a sync changes the stored coins until BalanceUpdated reports them. So
+    // when storage fails in between, the next clean poll still reports them.
+    private var balanceOutdated = false
 
     // The transactions whose status or block changed since the last correctCoins().
     private val changedTxIds = mutableSetOf<String>()
@@ -514,8 +518,7 @@ class SyncManager internal constructor(
         }
 
         // Emit balance update
-        val balance = calculateBalance()
-        _events.emit(WalletEvent.BalanceUpdated(balance))
+        val balance = emitBalance()
         log.i {
             "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
                 "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
@@ -527,6 +530,7 @@ class SyncManager internal constructor(
      * full sync. The poll that calls this has seen no new block; [knownBlocks] are the
      * explorer's blocks if it read them. The state does not go to Syncing, and addresses that
      * fail again only keep their warning, so that a poll does not disturb a wallet that works.
+     * The caller reports the balance and the warnings that this leaves outdated.
      */
     private suspend fun retryUnreadAddresses(
         currentApi: BlockchainExplorerApi,
@@ -561,12 +565,13 @@ class SyncManager internal constructor(
             seenPaths
         )
         addressErrors = errors
-        val coinsCorrected = correctCoins()
-        // An address that fails after its probe can still extend the gap. The scan then went on
-        // to new addresses, so the errors alone do not tell whether something was read.
-        val nothingRead = errors.keys == unreadPaths && seenPaths.size == keys.size
-        if (!nothingRead) setSynced()
-        if (!nothingRead || coinsCorrected) _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
+        // Set before storage is used again: if it fails, the next clean poll shows the change.
+        // An address that fails after its probe can still have derived new ones.
+        if (errors.keys != unreadPaths || seenPaths.size != keys.size) warningsOutdated = true
+        correctCoins()
+        val scanned = unread.size + seenPaths.size - keys.size
+        // When nothing was read, the sync time stays, and the poll only updates the warnings.
+        if (errors.size < scanned) setSynced()
     }
 
     /**
@@ -789,9 +794,8 @@ class SyncManager internal constructor(
      * Make the stored coins follow the transactions that changed, also where the read of an
      * address failed: a coin gets the height of its transaction, and those of an invalid one
      * are deleted. The next full sync reads the coins of their addresses again.
-     * @return whether a coin changed
      */
-    private suspend fun correctCoins(): Boolean {
+    private suspend fun correctCoins() {
         val invalid = transactionStorage.getTransactionsByStatus(TransactionStatus.INVALID).map { it.txId }.toSet()
         val heights = (changedTxIds - invalid).mapNotNull { transactionStorage.getTransaction(it) }
             .associate { it.txId to it.blockHeight }
@@ -803,6 +807,7 @@ class SyncManager internal constructor(
         val wrong = if (invalid.isEmpty() && heights.isEmpty()) emptyList()
         else utxoStorage.getAllUtxos().filter { it.isWrong() }
         if (wrong.isNotEmpty()) {
+            balanceOutdated = true
             val keys = wrong.mapNotNull { publicKeyManager.findByPath(it.publicKeyPath) }
             publicKeyManager.changeCoins(keys, reread = true) {
                 // Read again: a spend can have changed them since.
@@ -814,7 +819,6 @@ class SyncManager internal constructor(
             }
         }
         changedTxIds.clear()
-        return wrong.isNotEmpty()
     }
 
     private fun Exception.isNotFound() =
@@ -977,6 +981,7 @@ class SyncManager internal constructor(
             log.d { "syncAddress $address: unchanged (chain=$curChain, mempool=$curMempool), fast path" }
             // Storage can hold UNREAD_TX_COUNT for this key since the sync started.
             return publicKeyManager.storeUnlessSpent(key.path, spends) {
+                balanceOutdated = true
                 publicKeyManager.recordSyncState(key.path, curChain, curMempool, prevTip)
             }
         }
@@ -1052,6 +1057,7 @@ class SyncManager internal constructor(
         }
 
         return publicKeyManager.storeUnlessSpent(key.path, spends) {
+            balanceOutdated = true
             processor.processUtxos(address, utxos, key.path, key.scriptType)
 
             val allNewTxs = newConfirmed + mempoolTxs
@@ -1120,6 +1126,8 @@ class SyncManager internal constructor(
                 log.d { "Incremental sync: no new blocks (height=${lastBlock?.height}), checking unconfirmed txs" }
                 checkUnconfirmedTransactions()
                 if (lastBlock != null) retryUnreadAddresses(currentApi, lastBlock, blocks)
+                // Left over when storage failed in an earlier correctCoins().
+                if (changedTxIds.isNotEmpty()) correctCoins()
 
                 // Restore synced state if we recovered from a transient error
                 val state = _syncState.value
@@ -1132,6 +1140,7 @@ class SyncManager internal constructor(
                     _syncState.value = updated
                     _events.emit(WalletEvent.SyncStateChanged(updated))
                 }
+                if (balanceOutdated) emitBalance()
             }
             // Clean poll — clear any transient-failure streak so the next blip
             // starts counting from zero.
@@ -1213,7 +1222,7 @@ class SyncManager internal constructor(
                 log.w(e) { "Failed to check status for txId=${tx.txId}; continuing" }
             }
         }
-        if (correctCoins()) _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
+        correctCoins()
     }
 
     /**
@@ -1232,6 +1241,14 @@ class SyncManager internal constructor(
             log.w(e) { "No block hash for height $height" }
             true
         }
+    }
+
+    /** Emit [WalletEvent.BalanceUpdated] with the stored balance, and return it. */
+    private suspend fun emitBalance(): BalanceInfo {
+        val balance = calculateBalance()
+        balanceOutdated = false
+        _events.emit(WalletEvent.BalanceUpdated(balance))
+        return balance
     }
 
     private suspend fun calculateBalance(): BalanceInfo {
