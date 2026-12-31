@@ -128,6 +128,9 @@ class SyncManager internal constructor(
     // The transactions whose status or block changed since the last correctCoins().
     private val changedTxIds = mutableSetOf<String>()
 
+    // Shared by all address reads. Used only under syncMutex.
+    private val walletScripts = WalletScripts(publicKeyManager, addressConverter)
+
     // Held by the start sync with all its fallbacks, by each poll and by each refresh(),
     // for all that they do to the state and the client. So none of them sees or changes
     // the half-done work of another.
@@ -498,6 +501,8 @@ class SyncManager internal constructor(
         val seenPaths = mutableSetOf<String>()
         val probed = mutableListOf<Pair<WalletPublicKey, AddressResponse>>()
         val errors = mutableListOf<Exception>()
+        // Whether a failed probe can hide a used address, and so the keys behind it.
+        var gapUnknown = false
         var passes = 0
         while (newKeys.isNotEmpty()) {
             if (passes == MAX_GAP_PASSES) {
@@ -535,6 +540,7 @@ class SyncManager internal constructor(
                     throw e
                 } catch (e: Exception) {
                     errors += e
+                    if (!key.isUsed) gapUnknown = true
                     log.w(e) { "Address probe failed for $address (${key.path}); continuing" }
                     markUnread(key)
                 }
@@ -547,6 +553,9 @@ class SyncManager internal constructor(
             newKeys.forEach { markUnread(it) }
         }
 
+        // After the pass limit, newKeys holds the keys that were not probed.
+        val knowsAllKeys = !gapUnknown && newKeys.isEmpty()
+
         for ((i, entry) in probed.withIndex()) {
             val (key, addressInfo) = entry
             val address = addressConverter.toAddress(key)
@@ -557,7 +566,7 @@ class SyncManager internal constructor(
             )
 
             try {
-                syncAddress(currentApi, key, address, addressInfo, check)
+                syncAddress(currentApi, key, address, addressInfo, check, knowsAllKeys)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -769,6 +778,14 @@ class SyncManager internal constructor(
         _events.emit(WalletEvent.TransactionStatusChanged(txId, old, new))
     }
 
+    /** Store the type, amount and fee of [new] for the stored transaction [old], and report it. */
+    private suspend fun correctTransaction(old: WalletTransaction, new: WalletTransaction) {
+        log.i { "Corrected txId=${new.txId}: ${old.type} ${old.amount} sat → ${new.type} ${new.amount} sat" }
+        transactionStorage.updateImpact(new.txId, new.type, new.amount, new.fee)
+        // Read again: its status can have changed too.
+        transactionStorage.getTransaction(new.txId)?.let { _events.emit(WalletEvent.TransactionCorrected(it)) }
+    }
+
     /** Report the transactions that became invalid, given as they were [before]. */
     private suspend fun onInvalidated(before: List<WalletTransaction>) =
         before.forEach { onStatusChanged(it.txId, it.status, TransactionStatus.INVALID) }
@@ -869,16 +886,21 @@ class SyncManager internal constructor(
      *
      * When the wallet spends from the address during the read, what was read may be
      * from before the spend. It is then dropped, and the address is read again.
+     *
+     * A stored transaction whose amount differs by the keys known now is corrected only if this
+     * sync [knowsAllKeys]. Otherwise the stored amount can be the right one, from a time when the
+     * wallet knew more keys, so the address is recorded as never read, for a later sync to decide.
      */
     private suspend fun syncAddress(
         currentApi: BlockchainExplorerApi,
         key: WalletPublicKey,
         address: String,
         addressInfo: AddressResponse,
-        check: ChainCheck
+        check: ChainCheck,
+        knowsAllKeys: Boolean
     ) {
         var current = addressInfo
-        while (!readAndStoreAddress(currentApi, key, address, current, check)) {
+        while (!readAndStoreAddress(currentApi, key, address, current, check, knowsAllKeys)) {
             log.d { "syncAddress $address: the wallet spent from it during the read, reading it again" }
             current = currentApi.getAddress(address)
         }
@@ -890,7 +912,8 @@ class SyncManager internal constructor(
         key: WalletPublicKey,
         address: String,
         addressInfo: AddressResponse,
-        check: ChainCheck
+        check: ChainCheck,
+        knowsAllKeys: Boolean
     ): Boolean {
         val spends = publicKeyManager.spendCount(key.path)
         val curChain = addressInfo.chainStats.txCount
@@ -923,14 +946,18 @@ class SyncManager internal constructor(
                 "mempoolChanged=$mempoolChanged (${prevMempool}→${curMempool}), hasStaleUtxos=$hasStaleUtxos"
         }
 
+        var hasOpenAmount = false
         val processor = TransactionProcessor(
-            publicKeyManager,
+            walletScripts,
             transactionStorage,
             utxoStorage,
             addressConverter,
             revertUpToHeight = if (check.storedTip == StoredTip.REPLACED) check.tipHeight else check.safeHeight,
             unsettledTxIds = check.suspectTxIds - check.storedInBlock,
-            onStatusChanged = ::onStatusChanged
+            onStatusChanged = ::onStatusChanged,
+            onImpactChanged = { old, new ->
+                if (knowsAllKeys) correctTransaction(old, new) else hasOpenAmount = true
+            }
         )
 
         // A cursor that can have moved marks no end. But all that is in the blocks up to
@@ -1007,11 +1034,12 @@ class SyncManager internal constructor(
                 }
             }
 
+            if (hasOpenAmount) log.i { "syncAddress $address: not all keys are known, a later sync checks its amounts" }
             publicKeyManager.recordSyncState(
                 path = key.path,
-                chainTxCount = curChain,
+                chainTxCount = if (hasOpenAmount) 0 else curChain,
                 mempoolTxCount = curMempool,
-                chainTipTxid = newTip
+                chainTipTxid = newTip.takeUnless { hasOpenAmount }
             )
             newConfirmed.filter { it.status.confirmed }.mapTo(check.storedInBlock) { it.txid }
         }

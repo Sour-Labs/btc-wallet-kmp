@@ -29,6 +29,13 @@ sealed class WalletEvent {
     ) : WalletEvent()
 
     /**
+     * The type, amount and fee of a stored transaction were corrected, because a sync found a
+     * key of it that was not known before. [transaction] is the corrected one. It replaces what
+     * an earlier [TransactionReceived] said about the same transaction.
+     */
+    data class TransactionCorrected(val transaction: WalletTransaction) : WalletEvent()
+
+    /**
      * Transaction was sent successfully.
      */
     data class TransactionSent(val transaction: WalletTransaction) : WalletEvent()

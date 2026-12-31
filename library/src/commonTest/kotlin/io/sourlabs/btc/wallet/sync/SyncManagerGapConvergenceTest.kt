@@ -17,6 +17,7 @@ import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
 import io.sourlabs.btc.wallet.models.TransactionType
 import io.sourlabs.btc.wallet.models.WalletEvent
+import io.sourlabs.btc.wallet.models.WalletPublicKey
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -33,7 +34,15 @@ import kotlin.test.assertIs
 class SyncManagerGapConvergenceTest {
 
     private val storage = InMemoryWalletStorage()
-    private val converter = AddressConverter(WalletConfig.FromMnemonic(MNEMONIC).network)
+
+    // How often the sync derived the script of a wallet key.
+    private var scriptsDerived = 0
+    private val converter = object : AddressConverter(WalletConfig.FromMnemonic(MNEMONIC).network) {
+        override fun createScriptPubKey(walletPublicKey: WalletPublicKey): ByteArray {
+            scriptsDerived++
+            return super.createScriptPubKey(walletPublicKey)
+        }
+    }
 
     // How often the explorer was asked about each address.
     private val probes = mutableMapOf<String, Int>()
@@ -140,6 +149,25 @@ class SyncManagerGapConvergenceTest {
         return indices.map { converter.toAddress(source.deriveKey(isExternal, it)) }.toSet()
     }
 
+    // Change index 25 is derived only once index 19, inside the first window, is known to be used.
+    private val receive = addresses(isExternal = true, listOf(0)).single()
+    private val knownChange = addresses(isExternal = false, listOf(19)).single()
+    private val lateChange = addresses(isExternal = false, listOf(25)).single()
+    private val foreign = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+    private val payment = FakeTx(
+        "a".repeat(64),
+        inputs = listOf(receive to 1_000_000L),
+        outputs = listOf(foreign to 100_000L, lateChange to 899_000L),
+    )
+    private val spendOfLateChange = FakeTx(
+        "b".repeat(64),
+        inputs = listOf(lateChange to 899_000L),
+        outputs = listOf(foreign to 500_000L, receive to 398_000L),
+    )
+    private val lateChangeTxs = listOf(payment, spendOfLateChange)
+
+    private suspend fun stored(tx: FakeTx) = storage.transactionStorage.getTransaction(tx.txid)!!
+
     @Test
     fun oneFullSyncFindsConsecutiveAddressesPastTheFirstWindow() = runTest {
         // 50 used addresses in a row need three windows of 20 on the external chain.
@@ -168,23 +196,8 @@ class SyncManagerGapConvergenceTest {
 
     @Test
     fun aRestoreStoresAndReportsTheRightAmountsForKeysPastTheFirstWindow() = runTest {
-        // The first pass knows the receive key, and change keys only up to index 19.
-        val receive = addresses(isExternal = true, listOf(0)).single()
-        val knownChange = addresses(isExternal = false, listOf(19)).single()
-        val lateChange = addresses(isExternal = false, listOf(25)).single()
-        val foreign = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
-        val payment = FakeTx(
-            "a".repeat(64),
-            inputs = listOf(receive to 1_000_000L),
-            outputs = listOf(foreign to 100_000L, lateChange to 899_000L),
-        )
-        val spendOfLateChange = FakeTx(
-            "b".repeat(64),
-            inputs = listOf(lateChange to 899_000L),
-            outputs = listOf(foreign to 500_000L, receive to 398_000L),
-        )
         val events = mutableListOf<WalletEvent>()
-        restore(gapLimit = 20, txs = listOf(payment, spendOfLateChange), events = events) { it == knownChange }
+        restore(gapLimit = 20, txs = lateChangeTxs, events = events) { it == knownChange }
 
         val storedPayment = storage.transactionStorage.getTransaction(payment.txid)!!
         assertEquals(TransactionType.OUTGOING, storedPayment.type)
@@ -201,32 +214,14 @@ class SyncManagerGapConvergenceTest {
 
     @Test
     fun aLaterSyncCorrectsTheAmountsOnceItDerivesTheMissingKey() = runTest {
-        // Change index 25 is derived only once index 19 is known to be used.
-        val receive = addresses(isExternal = true, listOf(0)).single()
-        val knownChange = addresses(isExternal = false, listOf(19)).single()
-        val lateChange = addresses(isExternal = false, listOf(25)).single()
-        val foreign = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
-        val payment = FakeTx(
-            "a".repeat(64),
-            inputs = listOf(receive to 1_000_000L),
-            outputs = listOf(foreign to 100_000L, lateChange to 899_000L),
-        )
-        val spendOfLateChange = FakeTx(
-            "b".repeat(64),
-            inputs = listOf(lateChange to 899_000L),
-            outputs = listOf(foreign to 500_000L, receive to 398_000L),
-        )
-        val txs = listOf(payment, spendOfLateChange)
-        suspend fun stored(tx: FakeTx) = storage.transactionStorage.getTransaction(tx.txid)!!
-
-        restore(gapLimit = 20, txs = txs) { if (it == knownChange) error("connection lost") else false }
+        restore(gapLimit = 20, txs = lateChangeTxs) { if (it == knownChange) error("connection lost") else false }
         val paymentBefore = stored(payment)
         val spendBefore = stored(spendOfLateChange)
         assertEquals(-1_000_000L, paymentBefore.amount, "the change is not known to be ours yet")
         assertEquals(TransactionType.INCOMING, spendBefore.type, "the input is not known to be ours yet")
 
         val events = mutableListOf<WalletEvent>()
-        restore(gapLimit = 20, txs = txs, events = events) { it == knownChange }
+        restore(gapLimit = 20, txs = lateChangeTxs, events = events) { it == knownChange }
 
         assertEquals(paymentBefore.copy(amount = -101_000L), stored(payment))
         assertEquals(
@@ -235,6 +230,46 @@ class SyncManagerGapConvergenceTest {
         )
         val received = events.filterIsInstance<WalletEvent.TransactionReceived>().map { it.transaction.amount }
         assertEquals(listOf(COIN), received, "a corrected transaction is not received again")
+        val corrected = events.filterIsInstance<WalletEvent.TransactionCorrected>().map { it.transaction }
+        assertEquals(listOf(stored(payment), stored(spendOfLateChange)), corrected, "one event for each, with the new row")
+    }
+
+    @Test
+    fun aSyncThatMissesKeysKeepsTheAmountsOfOneThatKnewThem() = runTest {
+        restore(gapLimit = 20, txs = lateChangeTxs) { it == knownChange }
+        val before = lateChangeTxs.map { stored(it) }
+        assertEquals(listOf(-101_000L, -501_000L), before.map { it.amount })
+
+        // A storage that keeps the transactions, but not the keys, after a restart.
+        storage.publicKeyStorage.clear()
+        val events = mutableListOf<WalletEvent>()
+        restore(gapLimit = 20, txs = lateChangeTxs, events = events) {
+            if (it == knownChange) error("connection lost") else false
+        }
+
+        assertEquals(before, lateChangeTxs.map { stored(it) }, "the change key is not known now, but it was")
+        assertEquals(emptyList(), events.filterIsInstance<WalletEvent.TransactionCorrected>())
+    }
+
+    @Test
+    fun aCorrectionWaitsForASyncThatFindsAllKeys() = runTest {
+        restore(gapLimit = 20, txs = lateChangeTxs) { if (it == knownChange) error("connection lost") else false }
+
+        // This one derives the missing key, but can't tell whether others are missing.
+        val unused = addresses(isExternal = true, listOf(5)).single()
+        restore(gapLimit = 20, txs = lateChangeTxs) { if (it == unused) error("connection lost") else it == knownChange }
+        assertEquals(listOf(-1_000_000L, 398_000L), lateChangeTxs.map { stored(it).amount })
+
+        restore(gapLimit = 20, txs = lateChangeTxs) { it == knownChange }
+        assertEquals(listOf(-101_000L, -501_000L), lateChangeTxs.map { stored(it).amount })
+    }
+
+    @Test
+    fun aFullSyncDerivesTheScriptOfEachKeyOnce() = runTest {
+        val used = addresses(isExternal = true, 0 until 10)
+        val keys = restore(gapLimit = 20) { it in used }
+
+        assertEquals(keys.getAllPublicKeys().size, scriptsDerived, "all address reads share the scripts")
     }
 
     @Test

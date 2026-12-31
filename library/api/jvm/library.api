@@ -1008,6 +1008,17 @@ public final class io/sourlabs/btc/wallet/models/WalletEvent$SyncStateChanged : 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/sourlabs/btc/wallet/models/WalletEvent$TransactionCorrected : io/sourlabs/btc/wallet/models/WalletEvent {
+	public fun <init> (Lio/sourlabs/btc/wallet/models/WalletTransaction;)V
+	public final fun component1 ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public final fun copy (Lio/sourlabs/btc/wallet/models/WalletTransaction;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionCorrected;
+	public static synthetic fun copy$default (Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionCorrected;Lio/sourlabs/btc/wallet/models/WalletTransaction;ILjava/lang/Object;)Lio/sourlabs/btc/wallet/models/WalletEvent$TransactionCorrected;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTransaction ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/sourlabs/btc/wallet/models/WalletEvent$TransactionReceived : io/sourlabs/btc/wallet/models/WalletEvent {
 	public fun <init> (Lio/sourlabs/btc/wallet/models/WalletTransaction;)V
 	public final fun component1 ()Lio/sourlabs/btc/wallet/models/WalletTransaction;
@@ -1168,6 +1179,7 @@ public abstract interface class io/sourlabs/btc/wallet/storage/TransactionStorag
 	public abstract fun saveTransaction (Lio/sourlabs/btc/wallet/models/WalletTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveTransactions (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun updateConfirmation (Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun updateImpact (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionType;JLjava/lang/Long;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun updateStatus (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

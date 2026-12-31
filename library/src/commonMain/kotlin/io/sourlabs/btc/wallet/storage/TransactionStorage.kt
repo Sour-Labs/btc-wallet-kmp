@@ -9,8 +9,7 @@ import io.sourlabs.btc.wallet.models.WalletTransaction
  */
 interface TransactionStorage {
     /**
-     * Save a transaction to storage. Replaces a stored one with the same ID: the sync corrects
-     * the type, amount and fee of a transaction this way.
+     * Save a transaction to storage.
      */
     suspend fun saveTransaction(transaction: WalletTransaction)
 
@@ -62,6 +61,12 @@ interface TransactionStorage {
      * [WalletTransaction.lostBlock].
      */
     suspend fun revertConfirmation(txId: String)
+
+    /**
+     * Correct what a stored transaction means for the wallet, and change nothing else of it. The
+     * sync calls this when it finds a key of the transaction that was not known before.
+     */
+    suspend fun updateImpact(txId: String, type: TransactionType, amount: Long, fee: Long?)
 
     /**
      * Check if a transaction exists.
