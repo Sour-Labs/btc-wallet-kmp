@@ -48,8 +48,8 @@ sealed class SyncState {
 
         /**
          * How many addresses are not read, because they failed or because the full sync
-         * was cancelled or has never run. A later full sync reads them: at the next new
-         * block, or on a refresh.
+         * was cancelled or has never run. While the wallet polls, each poll reads them
+         * again until none is left. A full sync, such as a refresh, reads them too.
          */
         val failedAddresses: Int get() = warnings.sumOf { it.failedAddresses }
     }

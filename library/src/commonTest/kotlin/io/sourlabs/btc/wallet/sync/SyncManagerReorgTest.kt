@@ -18,8 +18,15 @@ import io.sourlabs.btc.wallet.models.BalanceInfo
 import io.sourlabs.btc.wallet.models.SyncMode
 import io.sourlabs.btc.wallet.models.SyncState
 import io.sourlabs.btc.wallet.models.TransactionStatus
+import io.sourlabs.btc.wallet.models.UnspentOutput
 import io.sourlabs.btc.wallet.models.WalletEvent
+import io.sourlabs.btc.wallet.models.WalletPublicKey
+import io.sourlabs.btc.wallet.models.WalletTransaction
 import io.sourlabs.btc.wallet.storage.InMemoryWalletStorage
+import io.sourlabs.btc.wallet.storage.PublicKeyStorage
+import io.sourlabs.btc.wallet.storage.TransactionStorage
+import io.sourlabs.btc.wallet.storage.UnspentOutputStorage
+import io.sourlabs.btc.wallet.storage.WalletStorage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -39,16 +46,58 @@ import kotlin.test.assertTrue
 class SyncManagerReorgTest {
 
     /**
-     * A payment of [value] sats to the wallet's first address, in the block at [height] or in
-     * the mempool. It spends the coin [spends], if set.
+     * A payment of [value] sats to the address [to], or else to the wallet's first address, in
+     * the block at [height] or in the mempool. It spends the coin [spends], if set.
      */
-    private data class Payment(val txid: String, val value: Long, val height: Int?, val spends: String? = null)
+    private data class Payment(
+        val txid: String, val value: Long, val height: Int?, val spends: String? = null, val to: String? = null
+    )
+
+    /**
+     * A storage in which the call that [breaksNext] names fails, as on a locked database, once
+     * the sync state of an address with transactions was stored.
+     */
+    private class BreakableStorage(
+        private val inner: WalletStorage = InMemoryWalletStorage(),
+    ) : WalletStorage by inner {
+        var breaksNext: String? = null
+        var broken: String? = null
+
+        private fun use(call: String) = check(call != broken) { "database is locked" }
+
+        override val publicKeyStorage = object : PublicKeyStorage by inner.publicKeyStorage {
+            override suspend fun updateSyncState(
+                path: String, chainTxCount: Int, mempoolTxCount: Int, chainTipTxid: String?
+            ) {
+                inner.publicKeyStorage.updateSyncState(path, chainTxCount, mempoolTxCount, chainTipTxid)
+                if (chainTxCount > 0 && breaksNext != null) broken = breaksNext
+            }
+
+            override suspend fun getAllKeys(): List<WalletPublicKey> {
+                use("getAllKeys")
+                return inner.publicKeyStorage.getAllKeys()
+            }
+        }
+        override val transactionStorage = object : TransactionStorage by inner.transactionStorage {
+            override suspend fun getTransactionsByStatus(status: TransactionStatus): List<WalletTransaction> {
+                use("getTransactionsByStatus $status")
+                return inner.transactionStorage.getTransactionsByStatus(status)
+            }
+        }
+        override val unspentOutputStorage = object : UnspentOutputStorage by inner.unspentOutputStorage {
+            override suspend fun getAllUtxos(): List<UnspentOutput> {
+                use("getAllUtxos")
+                return inner.unspentOutputStorage.getAllUtxos()
+            }
+        }
+    }
 
     private val config = WalletConfig.FromMnemonic(List(11) { "abandon" } + "about", gapLimit = 2)
     private val converter = AddressConverter(config.network)
-    private val storage = InMemoryWalletStorage()
+    private val storage = BreakableStorage()
     private val events = mutableListOf<WalletEvent>()
     private val requests = mutableListOf<String>()
+    private lateinit var keys: PublicKeyManager
     private lateinit var address: String
     private lateinit var manager: SyncManager
 
@@ -84,16 +133,19 @@ class SyncManagerReorgTest {
         else """{"confirmed":true,"block_height":$height,"block_hash":"${blockHash(height)}","block_time":${height * 10}}"""
 
     private fun Payment.json(): String {
-        val script = converter.addressToScriptPubKey(address)!!
+        val receiver = to ?: address
+        val script = converter.addressToScriptPubKey(receiver)!!
             .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
         val vin = spends?.let { """{"txid":"$it","vout":0}""" }.orEmpty()
         return """{"txid":"$txid","version":2,"locktime":0,"vin":[$vin],"vout":[{"scriptpubkey":"$script",""" +
-            """"scriptpubkey_address":"$address","value":$value}],"size":1,"weight":1,"fee":1,"status":${status()}}"""
+            """"scriptpubkey_address":"$receiver","value":$value}],"size":1,"weight":1,"fee":1,"status":${status()}}"""
     }
 
     private fun answer(path: String): String? {
-        val (confirmed, unconfirmed) = payments.partition { it.height != null }
-        val mempool = unconfirmed + staleMempool
+        val asked = path.removePrefix("/address/").substringBefore('/')
+        val received = payments.filter { (it.to ?: address) == asked }
+        val (confirmed, unconfirmed) = received.partition { it.height != null }
+        val mempool = unconfirmed + staleMempool.filter { (it.to ?: address) == asked }
         val chain = confirmed.sortedByDescending { it.height }
         fun page(from: Int) = chain.drop(from).take(25).joinToString(",", "[", "]") { it.json() }
         fun stats(n: Int) = """{"funded_txo_count":$n,"funded_txo_sum":0,"spent_txo_count":0,""" +
@@ -107,16 +159,16 @@ class SyncManagerReorgTest {
                     """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1}"""
             }
             path.startsWith("/tx/") -> payments.find { it.txid == path.substringAfterLast('/') }?.json()
-            path == "/address/$address/txs/chain" -> page(from = 0)
-            path.startsWith("/address/$address/txs/chain/") ->
+            path == "/address/$asked/txs/chain" -> page(from = 0)
+            path.startsWith("/address/$asked/txs/chain/") ->
                 page(from = chain.indexOfFirst { it.txid == path.substringAfterLast('/') } + 1)
-            path == "/address/$address/txs/mempool" -> mempool.joinToString(",", "[", "]") { it.json() }
-            path == "/address/$address/utxo" -> payments.joinToString(",", "[", "]") {
+            path == "/address/$asked/txs/mempool" -> mempool.joinToString(",", "[", "]") { it.json() }
+            path == "/address/$asked/utxo" -> received.joinToString(",", "[", "]") {
                 """{"txid":"${it.txid}","vout":0,"status":${it.status()},"value":${it.value}}"""
             }
-            path == "/address/$address" ->
-                """{"address":"$address","chain_stats":${stats(chain.size)},"mempool_stats":${stats(mempool.size)}}"""
-            else -> """{"address":"a","chain_stats":${stats(0)},"mempool_stats":${stats(0)}}"""
+            path == "/address/$asked" ->
+                """{"address":"$asked","chain_stats":${stats(chain.size)},"mempool_stats":${stats(mempool.size)}}"""
+            else -> null
         }
     }
 
@@ -159,7 +211,7 @@ class SyncManagerReorgTest {
     }
 
     private suspend fun TestScope.startManager() {
-        val keys = PublicKeyManager(
+        keys = PublicKeyManager(
             HdWalletKeySource(HDWalletManager.fromConfig(config)), storage.publicKeyStorage, config.gapLimit
         )
         keys.initialize()
@@ -198,6 +250,9 @@ class SyncManagerReorgTest {
     private suspend fun stored(txid: String) = storage.transactionStorage.getTransaction(txid)!!
 
     private fun lastBalance(): BalanceInfo = events.filterIsInstance<WalletEvent.BalanceUpdated>().last().balance
+
+    private fun syncWarning(): String =
+        assertIs<SyncState.Synced>(manager.syncState.value).warnings.single().message
 
     /** The status changes since the last call, as "old → new" for each transaction. */
     private fun statusChanges(): List<Pair<String, String>> {
@@ -645,6 +700,179 @@ class SyncManagerReorgTest {
         onePoll()
         assertEquals(TransactionStatus.RELAYED, stored(A).status)
         assertEquals(BalanceInfo(spendable = 0, unconfirmed = 1_000, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aPollWithoutANewBlockFindsTheCoinsOfAnAddressThatFailed() = runTest {
+        startSynced(Payment(A, 1_000, 90))
+
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, 101))
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        assertEquals(1, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals("old101", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 0, locked = 0), lastBalance())
+
+        // A server on another chain gives the blocks, so no address is read against them.
+        isRefused = { false }
+        forkHeight = 101
+        isOldServer = { it == "/blocks/tip/hash" }
+        requests.clear()
+        onePoll()
+        assertEquals(listOf("/blocks/tip/hash", "/blocks"), requests)
+        assertEquals(1, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+
+        forkHeight = Int.MAX_VALUE
+        isOldServer = { false }
+        onePoll()
+        assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals(101, stored(B).blockHeight)
+        assertEquals(BalanceInfo(spendable = 1_500, unconfirmed = 0, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aPollReportsTheCoinsOfANewAddressWhenTheOneThatDerivedItFailsAgain() = runTest {
+        startSynced()
+
+        // The sync can't see that the first address is used, so it does not derive the third.
+        tipHeight = 101
+        payments = listOf(
+            Payment(A, 1_000, 101),
+            Payment(B, 500, 101, to = converter.toAddress(keys.externalKeyAt(2))),
+        )
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        assertEquals("1 of 4 addresses failed to sync", syncWarning())
+
+        // The poll can probe the first address, which derives the third, but not read its coins.
+        isRefused = { it.startsWith("/address/$address/") }
+        events.clear()
+        onePoll()
+        assertEquals(101, stored(B).blockHeight)
+        assertEquals(BalanceInfo(spendable = 500, unconfirmed = 0, locked = 0), lastBalance())
+        assertEquals("1 of 7 addresses failed to sync", syncWarning())
+
+        // The next poll reads nothing new, so it reports nothing.
+        events.clear()
+        onePoll()
+        assertEquals(emptyList(), events)
+
+        isRefused = { false }
+        onePoll()
+        assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals(BalanceInfo(spendable = 1_500, unconfirmed = 0, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aPollThatReadsNoAddressStillReportsACoinThatItCorrects() = runTest {
+        startSynced(Payment(A, 1_000, 90))
+        val second = converter.toAddress(keys.externalKeyAt(1))
+        tipHeight = 101
+        isRefused = { it.startsWith("/address/$second") }
+        onePoll()
+        val partial = assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals(1, partial.failedAddresses)
+
+        // As when a sync ended after it found the transaction invalid, but before it deleted the coin.
+        storage.transactionStorage.updateStatus(A, TransactionStatus.INVALID)
+        events.clear()
+        onePoll()
+        assertEquals(BalanceInfo(spendable = 0, unconfirmed = 0, locked = 0), lastBalance())
+        assertEquals<SyncState>(partial, manager.syncState.value)
+    }
+
+    /** One poll reads the address that failed, but the storage call [broken] fails after that read. */
+    private suspend fun TestScope.pollWhoseStorageFailsAfterTheRead(broken: String) {
+        startSynced()
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 101))
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        assertEquals("1 of 4 addresses failed to sync", syncWarning())
+
+        isRefused = { false }
+        storage.breaksNext = broken
+        events.clear()
+        onePoll()
+        assertEquals(broken, storage.broken)
+        assertEquals(101, stored(A).blockHeight)
+        assertTrue(events.none { it is WalletEvent.BalanceUpdated })
+
+        // No address is left to read, so the next poll reports what this one read.
+        storage.breaksNext = null
+        storage.broken = null
+        isRefused = { it.startsWith("/address/") }
+        onePoll()
+        assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 0, locked = 0), lastBalance())
+
+        // It is reported once.
+        events.clear()
+        onePoll()
+        assertEquals(emptyList(), events)
+    }
+
+    @Test
+    fun theNextPollReportsWhatAPollReadBeforeTheWarningsFailed() = runTest {
+        pollWhoseStorageFailsAfterTheRead("getAllKeys")
+    }
+
+    @Test
+    fun theNextPollReportsWhatAPollReadBeforeTheCorrectionFailed() = runTest {
+        pollWhoseStorageFailsAfterTheRead("getTransactionsByStatus INVALID")
+    }
+
+    @Test
+    fun theNextPollReportsWhatAPollReadBeforeTheBalanceFailed() = runTest {
+        pollWhoseStorageFailsAfterTheRead("getAllUtxos")
+    }
+
+    @Test
+    fun theNextPollReportsACoinThatWasCorrectedBeforeStorageFailed() = runTest {
+        startSynced(Payment(A, 1_000, 90))
+        val second = converter.toAddress(keys.externalKeyAt(1))
+        tipHeight = 101
+        isRefused = { it.startsWith("/address/$second") }
+        onePoll()
+
+        // The poll reads nothing and deletes the coin. Then the balance fails.
+        storage.transactionStorage.updateStatus(A, TransactionStatus.INVALID)
+        storage.breaksNext = "getAllUtxos"
+        events.clear()
+        onePoll()
+        assertEquals("getAllUtxos", storage.broken)
+        assertTrue(events.none { it is WalletEvent.BalanceUpdated })
+
+        storage.breaksNext = null
+        storage.broken = null
+        assertEquals(emptyList(), storage.unspentOutputStorage.getAllUtxos())
+        onePoll()
+        assertEquals(BalanceInfo(spendable = 0, unconfirmed = 0, locked = 0), lastBalance())
+    }
+
+    @Test
+    fun aPollThatOnlyDerivesAddressesUpdatesTheWarningAndNotTheSyncTime() = runTest {
+        startSynced()
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 101))
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        val partial = assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals("1 of 4 addresses failed to sync", syncWarning())
+
+        // Only the probe of the first address succeeds. It derives a third external address.
+        isRefused = { it.startsWith("/address/") && it != "/address/$address" }
+        events.clear()
+        onePoll()
+        val after = assertIs<SyncState.Synced>(manager.syncState.value)
+        assertEquals("2 of 5 addresses failed to sync", syncWarning())
+        assertEquals(partial.lastSyncTime, after.lastSyncTime)
+        assertEquals(listOf<WalletEvent>(WalletEvent.SyncStateChanged(after)), events)
+
+        events.clear()
+        onePoll()
+        assertEquals(emptyList(), events)
     }
 
     @Test

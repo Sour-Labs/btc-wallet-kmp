@@ -64,6 +64,7 @@ class SyncManagerGapConvergenceTest {
     private var tipHeight = 100
     private var hasPrevouts = true
     private val requests = mutableListOf<String>()
+    private var pollingIntervalMs = Long.MAX_VALUE
 
     private fun keyManager(gapLimit: Int) = PublicKeyManager(
         HdWalletKeySource(HDWalletManager.fromConfig(WalletConfig.FromMnemonic(MNEMONIC))),
@@ -90,6 +91,7 @@ class SyncManagerGapConvergenceTest {
                 history.isNotEmpty() && path.endsWith("/utxo") -> "[]"
                 history.isNotEmpty() && path.contains("/txs/chain") ->
                     history.joinToString(",", "[", "]") { it.json(status) }
+                path == "/blocks/tip/hash" -> "b$tipHeight"
                 path == "/blocks" ->
                     """[{"id":"b$tipHeight","height":$tipHeight,"version":1,"timestamp":1,"tx_count":1,"size":1,""" +
                         """"weight":1,"merkle_root":"m","mediantime":1,"nonce":1,"bits":1,"difficulty":1}]"""
@@ -141,7 +143,7 @@ class SyncManagerGapConvergenceTest {
 
     /**
      * Restore a wallet and run exactly one full sync. In [SyncMode.Continuous], a test can go on
-     * with [refreshed]: the delay before the first poll never ends.
+     * with [refreshed]: the delay before the first poll never ends, unless it sets [pollingIntervalMs].
      */
     private suspend fun TestScope.restore(
         gapLimit: Int,
@@ -170,7 +172,7 @@ class SyncManagerGapConvergenceTest {
     ) {
         manager = SyncManager(
             keys, converter, transactionStorage, storage.unspentOutputStorage, storage.blockInfoStorage,
-            listOf(SyncConfig.CustomApi("https://explorer.test", pollingIntervalMs = Long.MAX_VALUE)),
+            listOf(SyncConfig.CustomApi("https://explorer.test", pollingIntervalMs = pollingIntervalMs)),
             newHttpClient = { explorerClient(txs, isUsed) },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { manager.events.collect { events += it } }
@@ -291,6 +293,27 @@ class SyncManagerGapConvergenceTest {
 
         assertEquals(before, lateChangeTxs.map { stored(it) }, "the change key is not known now, but it was")
         assertEquals(emptyList(), events.filterIsInstance<WalletEvent.TransactionCorrected>())
+    }
+
+    @Test
+    fun aPollThatFindsTheMissingKeyCorrectsTheAmountsWithoutANewBlock() = runTest {
+        pollingIntervalMs = 1_000
+        var knownChangeFails = true
+        val events = mutableListOf<WalletEvent>()
+        restore(gapLimit = 20, txs = lateChangeTxs, events = events, mode = SyncMode.Continuous) {
+            if (it == knownChange && knownChangeFails) error("connection lost") else it == knownChange
+        }
+        assertEquals(1, synced.failedAddresses)
+        assertEquals(listOf(-1_000_000L, 398_000L), lateChangeTxs.map { stored(it).amount })
+
+        knownChangeFails = false
+        manager.syncState.first { it is SyncState.Synced && it.failedAddresses == 0 }
+        manager.stop()
+
+        assertEquals(listOf(-101_000L, -501_000L), lateChangeTxs.map { stored(it).amount })
+        val corrected = events.filterIsInstance<WalletEvent.TransactionCorrected>().map { it.transaction }
+        assertEquals(lateChangeTxs.map { stored(it) }, corrected)
+        assertEquals(1, events.count { it is WalletEvent.NewBlock }, "no other full sync at a new block")
     }
 
     @Test

@@ -28,9 +28,9 @@ private const val CHAIN_TXS_PAGE_SIZE = 25
 // Hard cap on pagination loops, protecting against pathological cases (e.g. a
 // stored cursor whose tx was orphaned by a deep reorg). 200 pages = 5,000 txs.
 private const val MAX_CHAIN_PAGES = 200
-// Hard cap on the passes of one full sync over newly derived keys, protecting
+// Hard cap on the passes of one address scan over newly derived keys, protecting
 // against an explorer that reports every address as used. Keys left over are
-// scanned by the next full sync.
+// scanned by the next poll or full sync.
 internal const val MAX_GAP_PASSES = 50
 // How many blocks up to the stored tip a reorg is taken to have replaced. Only the hash of
 // the stored tip is known, so the real fork point is not. Deeper reorgs are not fully repaired.
@@ -117,13 +117,18 @@ class SyncManager internal constructor(
     // carries them for as long as that fallback is in use.
     private var fallbackWarnings: List<SyncState.Warning> = emptyList()
 
-    // One error for each address that the last full sync of this run could not read.
-    // Storage has the same count, unless a custom PublicKeyStorage lost it.
-    private var addressErrors: List<Exception> = emptyList()
+    // The error of each address that the last full sync of this run, and the polls since,
+    // could not read, by path. Storage marks the same ones, unless a custom
+    // PublicKeyStorage lost it.
+    private var addressErrors: Map<String, Exception> = emptyMap()
 
-    // True when storage failed while restoreState() counted the unread addresses, so the
-    // warnings of the current Synced can miss some. The next clean poll counts them again.
+    // True when the unread addresses changed, or storage failed while restoreState() counted
+    // them, and no Synced shows it yet. The next clean poll counts them again.
     private var warningsOutdated = false
+
+    // True from before a sync changes the stored coins until BalanceUpdated reports them. So
+    // when storage fails in between, the next clean poll still reports them.
+    private var balanceOutdated = false
 
     // The transactions whose status or block changed since the last correctCoins().
     private val changedTxIds = mutableSetOf<String>()
@@ -187,7 +192,7 @@ class SyncManager internal constructor(
         // immediately on a restart, before the new sync has had a chance to run.
         _syncState.value = SyncState.NotSynced
         consecutiveIncrementalFailures = 0
-        addressErrors = emptyList()
+        addressErrors = emptyMap()
         // Storage can have been cleared since the last run.
         openAmounts.clear()
         explorerTip = null
@@ -506,20 +511,111 @@ class SyncManager internal constructor(
             saveTip(blockInfo)
         }
 
+        val seenPaths = mutableSetOf<String>()
+        val errors = scanAddresses(currentApi, newKeys, check, seenPaths) { progress, description ->
+            _syncState.value = SyncState.Syncing(progress, description)
+        }
+        addressErrors = errors
+
+        // Nothing was read, so this config failed: let the caller try a fallback or
+        // report the error.
+        if (errors.isNotEmpty() && errors.size == seenPaths.size) {
+            val first = errors.values.first()
+            throw IllegalStateException("All ${seenPaths.size} addresses failed to sync: ${first.message}", first)
+        }
+
+        val settled = checkSuspects(currentApi, check)
+        correctCoins()
+        if (saveTipLast && settled) saveTip(blockInfo)
+
+        val synced = setSynced()
+        synced.warnings.lastOrNull { it.failedAddresses > 0 }?.let {
+            _events.emit(WalletEvent.WalletError(it.message, it.cause))
+        }
+
+        // Emit balance update
+        val balance = emitBalance()
+        log.i {
+            "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
+                "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
+        }
+    }
+
+    /**
+     * Read the addresses that are not read at the stored tip [lastBlock] again, without a
+     * full sync. The poll that calls this has seen no new block; [knownBlocks] are the
+     * explorer's blocks if it read them. The state does not go to Syncing, and addresses that
+     * fail again only keep their warning, so that a poll does not disturb a wallet that works.
+     * The caller reports the balance and the warnings that this leaves outdated.
+     */
+    private suspend fun retryUnreadAddresses(
+        currentApi: BlockchainExplorerApi,
+        lastBlock: BlockInfo,
+        knownBlocks: List<ApiBlock>?
+    ) {
+        val keys = publicKeyManager.getAllPublicKeys()
+        val unread = keys.filter { isUnread(it) }
+        if (unread.isEmpty()) return
+
+        val blocks = knownBlocks ?: try {
+            currentApi.getBlocks()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w(e) { "Incremental sync: no blocks, so ${unread.size} unread addresses wait for the next poll" }
+            return
+        }
+        // The answer can come from another server. What is read must belong to the stored tip.
+        if (blocks.firstOrNull()?.id != lastBlock.hash) return
+
+        log.i { "Incremental sync: reading ${unread.size} unread addresses again" }
+        val unreadPaths = unread.map { it.path }.toSet()
+        // The full sync that saved this tip has settled what a reorg changed, so no suspects.
+        val check = ChainCheck(lastBlock, StoredTip.KEPT, blocks, confirmed = emptyList())
+        val seenPaths = keys.mapNotNullTo(mutableSetOf()) { key -> key.path.takeUnless { it in unreadPaths } }
+        val errors = scanAddresses(
+            currentApi,
+            // Also when a custom storage lost the mark, equal counts must not skip the read.
+            unread.map { withOpenCursor(it).copy(lastSyncedChainTxCount = UNREAD_TX_COUNT) },
+            check,
+            seenPaths
+        )
+        addressErrors = errors
+        // Set before storage is used again: if it fails, the next clean poll shows the change.
+        // An address that fails after its probe can still have derived new ones.
+        if (errors.keys != unreadPaths || seenPaths.size != keys.size) warningsOutdated = true
+        correctCoins()
+        val scanned = unread.size + seenPaths.size - keys.size
+        // When nothing was read, the sync time stays, and the poll only updates the warnings.
+        if (errors.size < scanned) setSynced()
+    }
+
+    /**
+     * Read the addresses of [keys], and of the keys that this derives.
+     * @param seenPaths the paths that are not new keys. The paths that this scans are added.
+     * @return the error of each address that could not be read, by path
+     */
+    private suspend fun scanAddresses(
+        currentApi: BlockchainExplorerApi,
+        keys: List<WalletPublicKey>,
+        check: ChainCheck,
+        seenPaths: MutableSet<String>,
+        onProgress: (progress: Double, description: String) -> Unit = { _, _ -> }
+    ): Map<String, Exception> {
         // Probe each address first. A used address extends the gap, which derives new
         // keys, so repeat with only the new keys until a pass derives none. The
         // transactions are read after that, when the wallet knows all of its keys:
         // the amount of a transaction is computed from the keys known then. A key that a
-        // failed probe hides corrects it in a later sync, which reads the new address.
-        val seenPaths = mutableSetOf<String>()
+        // failed probe hides corrects it in a later scan, which reads the new address.
+        var newKeys = keys
         val probed = mutableListOf<Pair<WalletPublicKey, AddressResponse>>()
-        val errors = mutableListOf<Exception>()
+        val errors = mutableMapOf<String, Exception>()
         // The keys not known to be used whose probe failed.
         val unknownKeys = mutableListOf<WalletPublicKey>()
         var passes = 0
         while (newKeys.isNotEmpty()) {
             if (passes == MAX_GAP_PASSES) {
-                log.w { "Full sync: stopped after $passes passes; ${newKeys.size} new addresses wait for the next full sync" }
+                log.w { "Address scan: stopped after $passes passes; ${newKeys.size} new addresses wait for the next poll" }
                 break
             }
             passes++
@@ -529,7 +625,7 @@ class SyncManager internal constructor(
             val totalAddresses = seenPaths.size
             log.i {
                 val external = newKeys.count { it.isExternal }
-                "Full sync: pass $passes, probing ${newKeys.size} addresses " +
+                "Address scan: pass $passes, probing ${newKeys.size} addresses " +
                     "($external external + ${newKeys.size - external} internal)"
             }
 
@@ -538,10 +634,7 @@ class SyncManager internal constructor(
                 val done = probedBefore + i
 
                 // Probing is the first half of the progress.
-                _syncState.value = SyncState.Syncing(
-                    progress = done / (2.0 * totalAddresses),
-                    description = "Checking address ${done + 1}/$totalAddresses"
-                )
+                onProgress(done / (2.0 * totalAddresses), "Checking address ${done + 1}/$totalAddresses")
 
                 try {
                     val addressInfo = currentApi.getAddress(address)
@@ -552,7 +645,7 @@ class SyncManager internal constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    errors += e
+                    errors[key.path] = e
                     if (!key.isUsed) unknownKeys += key
                     log.w(e) { "Address probe failed for $address (${key.path}); continuing" }
                     markUnread(key)
@@ -568,55 +661,25 @@ class SyncManager internal constructor(
 
         // After the pass limit, newKeys holds the keys that were not probed. An explorer that is
         // behind the stored tip can report a used address as unused.
-        val isBehind = storedTip != null && tip.height < storedTip.height
-        val knowsAllKeys = newKeys.isEmpty() && !isBehind && !canHideKeys(unknownKeys)
+        val knowsAllKeys = newKeys.isEmpty() && !check.isBehind && !canHideKeys(unknownKeys)
 
         for ((i, entry) in probed.withIndex()) {
             val (key, addressInfo) = entry
             val address = addressConverter.toAddress(key)
 
-            _syncState.value = SyncState.Syncing(
-                progress = 0.5 + i / (2.0 * probed.size),
-                description = "Syncing address ${i + 1}/${probed.size}"
-            )
+            onProgress(0.5 + i / (2.0 * probed.size), "Syncing address ${i + 1}/${probed.size}")
 
             try {
                 syncAddress(currentApi, key, address, addressInfo, check, knowsAllKeys)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errors += e
+                errors[key.path] = e
                 log.w(e) { "Address sync failed for $address (${key.path}); continuing" }
                 markUnread(key)
             }
         }
-
-        addressErrors = errors
-
-        // Nothing was read, so this config failed: let the caller try a fallback or
-        // report the error.
-        if (errors.isNotEmpty() && errors.size == seenPaths.size) {
-            throw IllegalStateException(
-                "All ${seenPaths.size} addresses failed to sync: ${errors.first().message}", errors.first()
-            )
-        }
-
-        val settled = checkSuspects(currentApi, check)
-        correctCoins()
-        if (saveTipLast && settled) saveTip(blockInfo)
-
-        val synced = setSynced()
-        synced.warnings.lastOrNull { it.failedAddresses > 0 }?.let {
-            _events.emit(WalletEvent.WalletError(it.message, it.cause))
-        }
-
-        // Emit balance update
-        val balance = calculateBalance()
-        _events.emit(WalletEvent.BalanceUpdated(balance))
-        log.i {
-            "Full sync: completed in ${synced.lastSyncTime - startMs}ms " +
-                "(errors=${errors.size}, balance=${balance.spendable} spendable / ${balance.unconfirmed} unconfirmed sat)"
-        }
+        return errors
     }
 
     /**
@@ -654,6 +717,9 @@ class SyncManager internal constructor(
         confirmed: List<WalletTransaction>
     ) {
         val tipHeight = blocks.first().height
+
+        /** Whether the explorer's chain ends below the stored tip. */
+        val isBehind = stored != null && tipHeight < stored.height
 
         /** The highest block that is taken to be the same in the old and the new chain. */
         val safeHeight = minOf(stored?.height ?: tipHeight, tipHeight) - REORG_DEPTH
@@ -766,9 +832,8 @@ class SyncManager internal constructor(
      * Make the stored coins follow the transactions that changed, also where the read of an
      * address failed: a coin gets the height of its transaction, and those of an invalid one
      * are deleted. The next full sync reads the coins of their addresses again.
-     * @return whether a coin changed
      */
-    private suspend fun correctCoins(): Boolean {
+    private suspend fun correctCoins() {
         val invalid = transactionStorage.getTransactionsByStatus(TransactionStatus.INVALID).map { it.txId }.toSet()
         val heights = (changedTxIds - invalid).mapNotNull { transactionStorage.getTransaction(it) }
             .associate { it.txId to it.blockHeight }
@@ -780,6 +845,7 @@ class SyncManager internal constructor(
         val wrong = if (invalid.isEmpty() && heights.isEmpty()) emptyList()
         else utxoStorage.getAllUtxos().filter { it.isWrong() }
         if (wrong.isNotEmpty()) {
+            balanceOutdated = true
             val keys = wrong.mapNotNull { publicKeyManager.findByPath(it.publicKeyPath) }
             publicKeyManager.changeCoins(keys, reread = true) {
                 // Read again: a spend can have changed them since.
@@ -791,7 +857,6 @@ class SyncManager internal constructor(
             }
         }
         changedTxIds.clear()
-        return wrong.isNotEmpty()
     }
 
     private fun Exception.isNotFound() =
@@ -891,6 +956,10 @@ class SyncManager internal constructor(
     /** Record that the address of [key] is not read at the stored tip. */
     private suspend fun markUnread(key: WalletPublicKey) = publicKeyManager.markUnread(key.path)
 
+    /** Whether the address of the stored [key] is not read at the stored tip. */
+    private fun isUnread(key: WalletPublicKey) =
+        key.lastSyncedChainTxCount == UNREAD_TX_COUNT || key.path in addressErrors
+
     /** Set and emit [SyncState.Synced], and return it. */
     private suspend fun setSynced(): SyncState.Synced {
         val synced = SyncState.Synced(Clock.System.now().toEpochMilliseconds(), currentWarnings())
@@ -935,7 +1004,7 @@ class SyncManager internal constructor(
         val unread = if (neverSynced) {
             keys.size
         } else {
-            maxOf(addressErrors.size, keys.count { it.lastSyncedChainTxCount == UNREAD_TX_COUNT })
+            keys.count { isUnread(it) }
         }
         if (unread == 0) return fallbackWarnings
         return fallbackWarnings + SyncState.Warning(
@@ -945,7 +1014,7 @@ class SyncManager internal constructor(
             } else {
                 "$unread of ${keys.size} addresses failed to sync"
             },
-            cause = addressErrors.firstOrNull(),
+            cause = addressErrors.values.firstOrNull(),
             failedAddresses = unread
         )
     }
@@ -972,6 +1041,7 @@ class SyncManager internal constructor(
      * A stored transaction whose amount differs by the keys known now is corrected only if this
      * sync [knowsAllKeys] and the answer has all prevouts. Otherwise the stored amount can be the
      * right one, so it stays open: a later sync that knows all keys asks for that transaction. A
+     * poll reads only unread addresses, so for the others that is the next such full sync. A
      * restart forgets which ones are open, so storage has the address as never read until then.
      */
     private suspend fun syncAddress(
@@ -1023,6 +1093,7 @@ class SyncManager internal constructor(
             log.d { "syncAddress $address: unchanged (chain=$curChain, mempool=$curMempool), fast path" }
             // Storage can hold UNREAD_TX_COUNT for this key since the sync started.
             return publicKeyManager.storeUnlessSpent(key.path, spends) {
+                balanceOutdated = true
                 recordRead(key.path, curChain, curMempool, prevTip, prevOpen)
             }
         }
@@ -1106,6 +1177,7 @@ class SyncManager internal constructor(
         val asked = if (knowsAllKeys) getCompleteTransactions(currentApi, notListed) else emptyList()
 
         return publicKeyManager.storeUnlessSpent(key.path, spends) {
+            balanceOutdated = true
             processor.processUtxos(address, utxos, key.path, key.scriptType)
 
             if (allNewTxs.isNotEmpty()) {
@@ -1173,8 +1245,10 @@ class SyncManager internal constructor(
                 performFullSync(blocks)
             } else {
                 log.d { "Incremental sync: no new blocks (height=${lastBlock?.height}), checking unconfirmed txs" }
-                // Just check unconfirmed transactions
                 checkUnconfirmedTransactions()
+                if (lastBlock != null) retryUnreadAddresses(currentApi, lastBlock, blocks)
+                // Left over when storage failed in an earlier correctCoins().
+                if (changedTxIds.isNotEmpty()) correctCoins()
 
                 // Restore synced state if we recovered from a transient error
                 val state = _syncState.value
@@ -1187,6 +1261,7 @@ class SyncManager internal constructor(
                     _syncState.value = updated
                     _events.emit(WalletEvent.SyncStateChanged(updated))
                 }
+                if (balanceOutdated) emitBalance()
             }
             // Clean poll — clear any transient-failure streak so the next blip
             // starts counting from zero.
@@ -1268,7 +1343,7 @@ class SyncManager internal constructor(
                 log.w(e) { "Failed to check status for txId=${tx.txId}; continuing" }
             }
         }
-        if (correctCoins()) _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
+        correctCoins()
     }
 
     /**
@@ -1287,6 +1362,14 @@ class SyncManager internal constructor(
             log.w(e) { "No block hash for height $height" }
             true
         }
+    }
+
+    /** Emit [WalletEvent.BalanceUpdated] with the stored balance, and return it. */
+    private suspend fun emitBalance(): BalanceInfo {
+        val balance = calculateBalance()
+        balanceOutdated = false
+        _events.emit(WalletEvent.BalanceUpdated(balance))
+        return balance
     }
 
     private suspend fun calculateBalance(): BalanceInfo {

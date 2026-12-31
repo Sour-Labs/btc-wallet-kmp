@@ -52,7 +52,7 @@ class TransactionProcessor internal constructor(
      * Process transactions for an address and update storage. A pending transaction that
      * conflicts with one of them becomes [TransactionStatus.INVALID], and so does a relayed
      * one that conflicts with a confirmed one, even if the mempool still lists it: that answer
-     * can lag behind. A stored transaction keeps its type, amount and fee: only the full sync of
+     * can lag behind. A stored transaction keeps its type, amount and fee: only
      * [SyncManager] corrects them, because it can tell whether the wallet knows all of its keys.
      * @return list of new transactions
      */
