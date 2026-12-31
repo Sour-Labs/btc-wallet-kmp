@@ -8,6 +8,15 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ## [Unreleased]
 
+### Added
+
+- `BitcoinKit.removePendingTransaction(txId)` removes a pending transaction that never reached
+  the network, and the next full sync brings its coins back. It used to stay in
+  `transactions()` until `clearData()`. The call throws a `TransactionRemovalException` and
+  removes nothing when the transaction is not pending, when the explorer knows it, or when the
+  explorer can't be asked. It does not cancel the payment: the signed transaction can still be
+  broadcast until another one spends one of its inputs, so warn the user before you offer it.
+
 ### Changed
 
 - **Breaking: some saved wallets no longer open.** `BitcoinKit.builder(config).build()`
@@ -81,7 +90,8 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   did not take the transaction, and keep it when that is not clear (see Fixed).
   `createTransaction` and `createSweepTransaction` still record the spend at once, for a
   caller that broadcasts with `broadcastTransaction`. A rejection there does not undo the
-  record: the coins stay reserved, and the pending entry stays, until `clearData()`.
+  record: the coins stay reserved, and the pending entry stays, until
+  `removePendingTransaction` or `clearData()`.
 - A full sync now emits `TransactionStatusChanged` for each stored transaction whose status
   it changes, also when a new block confirms one. Only a poll without a new block did.
 - A pending transaction now becomes `RELAYED` when a sync sees that the explorer knows it.

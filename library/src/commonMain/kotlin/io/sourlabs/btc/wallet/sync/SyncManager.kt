@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
+import io.sourlabs.btc.wallet.api.TransactionRemovalException
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -434,6 +435,36 @@ class SyncManager internal constructor(
         val currentApi = api
             ?: throw IllegalStateException("No explorer client: the kit is not running a Continuous or IncrementalOnly sync")
         return currentApi.getRawTransaction(txId)
+    }
+
+    /** See [io.sourlabs.btc.wallet.api.BitcoinKit.removePendingTransaction]. */
+    internal suspend fun removePendingTransaction(txId: String) {
+        requirePending(txId)
+        val currentApi = api ?: throw TransactionRemovalException.ExplorerUnavailable(txId, NoExplorerClientException())
+        val isKnown = try {
+            currentApi.getTransaction(txId)
+            true
+        } catch (e: Exception) {
+            // stop() closes the client, which can look like a cancellation of this call.
+            currentCoroutineContext().ensureActive()
+            if (!e.isNotFound()) throw TransactionRemovalException.ExplorerUnavailable(txId, e)
+            false
+        }
+        if (isKnown) throw TransactionRemovalException.KnownToExplorer(txId)
+
+        // All keys: a deleted coin no longer tells which key it had. For an address that never
+        // had a transaction, the read costs no extra request.
+        publicKeyManager.changeCoins(publicKeyManager.getAllPublicKeys(), reread = true) {
+            // A sync can have found the transaction since.
+            requirePending(txId)
+            transactionStorage.deleteTransaction(txId)
+        }
+        log.i { "Removed pending txId=$txId, which the explorer does not know" }
+    }
+
+    private suspend fun requirePending(txId: String) {
+        val status = transactionStorage.getTransaction(txId)?.status
+        if (status != TransactionStatus.PENDING) throw TransactionRemovalException.NotPending(txId, status)
     }
 
     /**

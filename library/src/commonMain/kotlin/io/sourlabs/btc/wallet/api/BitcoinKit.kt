@@ -215,6 +215,31 @@ class BitcoinKit private constructor(
         return storage.transactionStorage.getTransaction(txId)
     }
 
+    /**
+     * Remove the pending transaction [txId] from [transactions], after a [send] or
+     * [broadcastSigned] that never arrived, or a [createTransaction] that was never broadcast.
+     * The next full sync, such as a [refresh], brings its coins back if the explorer still
+     * lists them. The call itself does not change the balance.
+     *
+     * **Warn the user before you offer this.** It does not cancel the payment: anyone who has
+     * the signed transaction can still broadcast it, until another transaction spends one of
+     * its inputs. That the explorer does not know it is no proof that it never arrives, least of
+     * all shortly after a broadcast. If it does arrive, a later sync adds it again, and a new
+     * payment from other coins has then paid twice.
+     *
+     * Asks the explorer first, so it needs a running sync, as [broadcastTransaction] does.
+     * Waits for a [send] or [broadcastSigned] that is running.
+     *
+     * @throws TransactionRemovalException.NotPending if the wallet does not have the
+     *   transaction, or has it with a status other than [TransactionStatus.PENDING]
+     * @throws TransactionRemovalException.KnownToExplorer if the explorer knows the transaction
+     * @throws TransactionRemovalException.ExplorerUnavailable if the explorer could not be asked
+     */
+    suspend fun removePendingTransaction(txId: String) {
+        log.i { "removePendingTransaction($txId)" }
+        spendMutex.withLock { syncManager.removePendingTransaction(txId) }
+    }
+
     // Sending
 
     /**
@@ -239,8 +264,8 @@ class BitcoinKit private constructor(
      * it spends leave the balance, its keys are marked used, and it shows as pending in
      * [transactions]. [broadcastTransaction] does not change that record, even when
      * the explorer rejects the transaction. The coins stay reserved for it, also
-     * across full syncs. If it never reaches the network, they come back only with
-     * [clearData] and [start], and the pending entry stays until then.
+     * across full syncs. If it never reaches the network, the pending entry stays until
+     * [removePendingTransaction] removes it, and the next full sync then brings them back.
      *
      * Waits for a [send] or [broadcastSigned] that is running.
      * @return the created transaction (not yet broadcast)
@@ -356,8 +381,9 @@ class BitcoinKit private constructor(
      *   or a cancellation during the broadcast. The payment may go through, so the pending
      *   entry stays and the coins are [BalanceInfo.locked]. Check [transactions] before a
      *   retry, which would pay again from other coins. If the transaction never arrived, the
-     *   next full sync frees its coins. The pending entry stays until [clearData], or becomes
-     *   [TransactionStatus.INVALID] once the network has a later transaction with those coins.
+     *   next full sync frees its coins. The pending entry stays until
+     *   [removePendingTransaction], or becomes [TransactionStatus.INVALID] once the network has
+     *   a later transaction with those coins.
      *
      * @return the transaction ID if successful, also when the explorer answers that the
      *   network has this transaction already

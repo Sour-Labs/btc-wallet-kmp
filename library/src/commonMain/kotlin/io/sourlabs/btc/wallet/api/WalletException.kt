@@ -1,5 +1,7 @@
 package io.sourlabs.btc.wallet.api
 
+import io.sourlabs.btc.wallet.models.TransactionStatus
+
 /**
  * Base exception for wallet errors.
  */
@@ -69,6 +71,33 @@ class SigningException(
     message: String,
     cause: Throwable? = null
 ) : WalletException(message, cause)
+
+/**
+ * Exception thrown when [BitcoinKit.removePendingTransaction] refuses to remove a
+ * transaction, which then stays as it was.
+ */
+sealed class TransactionRemovalException(
+    message: String,
+    cause: Throwable? = null
+) : WalletException(message, cause) {
+
+    /** The transaction is not pending: it has another [status], or is not in the wallet (null). */
+    class NotPending(
+        val txId: String,
+        val status: TransactionStatus?
+    ) : TransactionRemovalException("Transaction $txId is not pending: ${status ?: "not in the wallet"}")
+
+    /** The explorer knows the transaction, so it can still confirm, or already did. */
+    class KnownToExplorer(
+        val txId: String
+    ) : TransactionRemovalException("The explorer knows transaction $txId")
+
+    /** No sync is running, or the explorer did not say whether it knows the transaction. */
+    class ExplorerUnavailable(
+        val txId: String,
+        cause: Throwable? = null
+    ) : TransactionRemovalException("Could not ask the explorer for transaction $txId", cause)
+}
 
 /**
  * Exception thrown when the wallet cannot build a PSBT for an external signer,

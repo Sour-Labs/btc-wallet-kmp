@@ -39,6 +39,7 @@ import java.util.concurrent.Executors
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -87,6 +88,10 @@ class BitcoinKitSendTest {
     @Volatile
     private var onToken: (HttpExchange) -> Unit = {}
 
+    /** How the explorer answers `/tx/{txid}` for a transaction that it does not list. */
+    @Volatile
+    private var onUnknownTx: (HttpExchange) -> Unit = { it.answer(404, "Transaction not found") }
+
     /** Runs before the explorer answers `/address/{address}`. */
     @Volatile
     private var onAddress: () -> Unit = {}
@@ -132,6 +137,7 @@ class BitcoinKitSendTest {
                 path.endsWith("/txs/mempool") ->
                     exchange.answer(200, mempoolTxIds.joinToString(",", "[", "]") { unconfirmed(it) })
                 path.removePrefix("/tx/") in mempoolTxIds -> exchange.answer(200, unconfirmed(path.removePrefix("/tx/")))
+                path.startsWith("/tx/") -> onUnknownTx(exchange)
                 path.startsWith("/address/") -> {
                     onAddress()
                     val address = path.removePrefix("/address/")
@@ -726,6 +732,135 @@ class BitcoinKitSendTest {
         syncing.await()
 
         assertEquals(emptyList(), kit.getUnspentOutputs())
+    }
+
+    /** Create a transaction from a synced coin, which stays reserved for it, and return its ID. */
+    private suspend fun createFromSyncedCoin(): String {
+        startWithSyncedCoin()
+        return kit.createTransaction(DESTINATION, amount = 30_000, feeRate = 1).txId
+    }
+
+    @Test
+    fun aRemovedTransactionThatWasNeverBroadcastGivesItsCoinsBack() = test {
+        val txId = createFromSyncedCoin()
+        // With a history cursor, the sync has no other reason to read the coins again.
+        val path = storage.publicKeyStorage.getKeys(isExternal = true).single { it.index == 0 }.path
+        storage.publicKeyStorage.updateSyncState(path, chainTxCount = 1, mempoolTxCount = 0, chainTipTxid = fundingTxId)
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "reserved")
+
+        kit.removePendingTransaction(txId)
+
+        assertEquals(emptyList(), kit.transactions())
+        kit.refresh()
+        assertEquals(100_000, kit.getBalance().spendable)
+        send().getOrThrow()
+    }
+
+    @Test
+    fun aRemovedSendThatNeverArrivedGivesItsCoinsBack() = test {
+        startWithSyncedCoin()
+        rejectWith(504, "gateway timeout")
+        assertTrue(send().isFailure)
+
+        kit.removePendingTransaction(posted.single().txid.toString())
+
+        assertEquals(emptyList(), kit.transactions())
+        kit.refresh()
+        assertEquals(100_000, kit.getBalance().spendable)
+    }
+
+    @Test
+    fun aRemovalKeepsTheCoinOfAnotherPendingTransactionReserved() = test {
+        coinCount = 2
+        val removed = createFromSyncedCoin()
+        val kept = kit.createTransaction(DESTINATION, amount = 30_000, feeRate = 1)
+
+        kit.removePendingTransaction(removed)
+        kit.refresh()
+
+        assertEquals(listOf(kept.txId), kit.transactions().map { it.txId })
+        val reserved = kept.transaction.txIn.single().outPoint
+        assertEquals(1 - reserved.index.toInt(), kit.getUnspentOutputs().single().outputIndex)
+    }
+
+    @Test
+    fun aTransactionThatTheExplorerKnowsIsNotRemoved() = test {
+        val txId = createFromSyncedCoin()
+        mempoolTxIds = listOf(txId)
+
+        assertFailsWith<TransactionRemovalException.KnownToExplorer> { kit.removePendingTransaction(txId) }
+
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(txId)?.status)
+    }
+
+    @Test
+    fun aTransactionIsNotRemovedWhenTheExplorerCannotBeAsked() = test {
+        val txId = createFromSyncedCoin()
+        for (status in listOf(400, 429, 503)) {
+            onUnknownTx = { it.answer(status, "no answer") }
+            assertFailsWith<TransactionRemovalException.ExplorerUnavailable>("$status") {
+                kit.removePendingTransaction(txId)
+            }
+        }
+        kit.refresh()
+        assertEquals(emptyList(), kit.getUnspentOutputs(), "still reserved")
+
+        kit.stop()
+        assertFailsWith<TransactionRemovalException.ExplorerUnavailable> { kit.removePendingTransaction(txId) }
+
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(txId)?.status)
+    }
+
+    @Test
+    fun onlyAPendingTransactionIsRemoved() = test {
+        val txId = createFromSyncedCoin()
+        storage.transactionStorage.updateConfirmation(txId, blockHeight = 105, timestamp = 1)
+
+        // The explorer answers 404, but the wallet already saw the transaction in a block.
+        val confirmed = assertFailsWith<TransactionRemovalException.NotPending> { kit.removePendingTransaction(txId) }
+        val unknown = assertFailsWith<TransactionRemovalException.NotPending> {
+            kit.removePendingTransaction("a".repeat(64))
+        }
+
+        assertEquals(TransactionStatus.CONFIRMED, confirmed.status)
+        assertNull(unknown.status)
+        assertEquals(TransactionStatus.CONFIRMED, kit.getTransaction(txId)?.status)
+    }
+
+    @Test
+    fun aTransactionThatASyncFindsDuringTheRemovalIsNotRemoved() = test {
+        val txId = createFromSyncedCoin()
+        onUnknownTx = { exchange ->
+            runBlocking { storage.transactionStorage.updateStatus(txId, TransactionStatus.RELAYED) }
+            exchange.answer(404, "Transaction not found")
+        }
+
+        val refusal = assertFailsWith<TransactionRemovalException.NotPending> { kit.removePendingTransaction(txId) }
+
+        assertEquals(TransactionStatus.RELAYED, refusal.status)
+        assertEquals(TransactionStatus.RELAYED, kit.getTransaction(txId)?.status)
+    }
+
+    @Test
+    fun aRemovalThatStopInterruptsIsRefused() = test {
+        val txId = createFromSyncedCoin()
+        val arrived = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        onUnknownTx = { exchange ->
+            arrived.complete(Unit)
+            release.await()
+            exchange.answer(503, "stopped")
+        }
+
+        val removing = async(Dispatchers.Default) { runCatching { kit.removePendingTransaction(txId) } }
+        arrived.await()
+        kit.stop()
+        release.countDown()
+
+        val refusal = removing.await().exceptionOrNull()
+        assertTrue(refusal is TransactionRemovalException.ExplorerUnavailable, "$refusal")
+        assertEquals(TransactionStatus.PENDING, kit.getTransaction(txId)?.status)
     }
 
     @Test
