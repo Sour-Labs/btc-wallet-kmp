@@ -200,6 +200,44 @@ class SyncManagerGapConvergenceTest {
     }
 
     @Test
+    fun aLaterSyncCorrectsTheAmountsOnceItDerivesTheMissingKey() = runTest {
+        // Change index 25 is derived only once index 19 is known to be used.
+        val receive = addresses(isExternal = true, listOf(0)).single()
+        val knownChange = addresses(isExternal = false, listOf(19)).single()
+        val lateChange = addresses(isExternal = false, listOf(25)).single()
+        val foreign = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+        val payment = FakeTx(
+            "a".repeat(64),
+            inputs = listOf(receive to 1_000_000L),
+            outputs = listOf(foreign to 100_000L, lateChange to 899_000L),
+        )
+        val spendOfLateChange = FakeTx(
+            "b".repeat(64),
+            inputs = listOf(lateChange to 899_000L),
+            outputs = listOf(foreign to 500_000L, receive to 398_000L),
+        )
+        val txs = listOf(payment, spendOfLateChange)
+        suspend fun stored(tx: FakeTx) = storage.transactionStorage.getTransaction(tx.txid)!!
+
+        restore(gapLimit = 20, txs = txs) { if (it == knownChange) error("connection lost") else false }
+        val paymentBefore = stored(payment)
+        val spendBefore = stored(spendOfLateChange)
+        assertEquals(-1_000_000L, paymentBefore.amount, "the change is not known to be ours yet")
+        assertEquals(TransactionType.INCOMING, spendBefore.type, "the input is not known to be ours yet")
+
+        val events = mutableListOf<WalletEvent>()
+        restore(gapLimit = 20, txs = txs, events = events) { it == knownChange }
+
+        assertEquals(paymentBefore.copy(amount = -101_000L), stored(payment))
+        assertEquals(
+            spendBefore.copy(type = TransactionType.OUTGOING, amount = -501_000L, fee = 1_000L),
+            stored(spendOfLateChange),
+        )
+        val received = events.filterIsInstance<WalletEvent.TransactionReceived>().map { it.transaction.amount }
+        assertEquals(listOf(COIN), received, "a corrected transaction is not received again")
+    }
+
+    @Test
     fun anExplorerThatReportsEveryAddressAsUsedDoesNotKeepTheSyncRunning() = runTest {
         restore(gapLimit = 1) { true }
 

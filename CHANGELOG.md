@@ -162,7 +162,11 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   sync first finds all the used addresses, and only then reads their transactions. It
   used to store a transaction before it had derived all the keys in it, so a payment
   could keep its change counted as spent, or a spend could show as incoming.
-  Transactions that an earlier version stored wrong stay as they are. To correct them,
+  When a failed request hides a used address, a transaction can still be stored wrong. The
+  later sync that finds the missing key now corrects its type, amount and fee, through
+  `TransactionStorage.saveTransaction`, which must replace the stored row in a custom
+  storage. No second `TransactionReceived` is emitted. Transactions that an earlier version
+  stored wrong stay as they are, unless a sync reads them again. To correct them all,
   call `clearData()` and then `start()`, which reads the whole history again.
 - A payment to the same key under another script type, such as from a `BIP44` wallet to
   the `BIP84` wallet of the same extended key, now counts as spent. The sync used to

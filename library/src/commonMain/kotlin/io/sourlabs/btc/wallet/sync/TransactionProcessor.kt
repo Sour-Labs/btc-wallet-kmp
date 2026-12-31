@@ -46,8 +46,9 @@ class TransactionProcessor internal constructor(
      * Process transactions for an address and update storage. A pending transaction that
      * conflicts with one of them becomes [TransactionStatus.INVALID], and so does a relayed
      * one that conflicts with a confirmed one, even if the mempool still lists it: that answer
-     * can lag behind.
-     * @return list of new or updated transactions
+     * can lag behind. A stored transaction gets its type, amount and fee corrected when the
+     * wallet has derived another key of it since.
+     * @return list of new transactions
      */
     suspend fun processTransactions(
         address: String,
@@ -164,9 +165,20 @@ class TransactionProcessor internal constructor(
         apiTx: ApiTransaction,
         currentBlockHeight: Int
     ): WalletTransaction? {
+        val impact = walletImpact(apiTx)
+
         // Check if we already have this transaction
         val existing = transactionStorage.getTransaction(apiTx.txid)
         if (existing != null) {
+            // The wallet can have derived a key of this transaction since it was stored. Without
+            // every prevout, an input of ours can be missing from the impact, so keep the row then.
+            val isComplete = apiTx.vin.all { it.isCoinbase || it.prevout != null }
+            if (impact != null && isComplete && impact.amount != existing.amount) {
+                transactionStorage.saveTransaction(
+                    existing.copy(type = impact.type, amount = impact.amount, fee = impact.fee)
+                )
+            }
+
             // Update confirmation status if needed. After a reorg, a confirmed transaction
             // can be in another block, or in none.
             val moved = apiTx.status.blockHeight != null && apiTx.status.blockHeight != existing.blockHeight
@@ -191,6 +203,33 @@ class TransactionProcessor internal constructor(
             return null // Already processed
         }
 
+        if (impact == null) return null
+
+        val status = if (apiTx.status.confirmed) {
+            TransactionStatus.CONFIRMED
+        } else {
+            TransactionStatus.RELAYED
+        }
+
+        val transaction = buildTransaction(apiTx)
+
+        return WalletTransaction(
+            txId = apiTx.txid,
+            transaction = transaction,
+            blockHeight = apiTx.status.blockHeight,
+            timestamp = apiTx.status.blockTime,
+            status = status,
+            type = impact.type,
+            amount = impact.amount,
+            fee = impact.fee
+        )
+    }
+
+    /** What a transaction means for the wallet, by the keys that it knows now. */
+    private class WalletImpact(val type: TransactionType, val amount: Long, val fee: Long?)
+
+    /** The impact of [apiTx], or null when none of its inputs and outputs is ours. */
+    private suspend fun walletImpact(apiTx: ApiTransaction): WalletImpact? {
         // Calculate net amount for the wallet
         var inputAmount = 0L
         var outputAmount = 0L
@@ -236,24 +275,7 @@ class TransactionProcessor internal constructor(
             else -> TransactionType.SELF
         }
 
-        val status = if (apiTx.status.confirmed) {
-            TransactionStatus.CONFIRMED
-        } else {
-            TransactionStatus.RELAYED
-        }
-
-        val transaction = buildTransaction(apiTx)
-
-        return WalletTransaction(
-            txId = apiTx.txid,
-            transaction = transaction,
-            blockHeight = apiTx.status.blockHeight,
-            timestamp = apiTx.status.blockTime,
-            status = status,
-            type = type,
-            amount = netAmount,
-            fee = if (type != TransactionType.INCOMING) apiTx.fee else null
-        )
+        return WalletImpact(type, netAmount, fee = if (type != TransactionType.INCOMING) apiTx.fee else null)
     }
 
     private fun buildTransaction(apiTx: ApiTransaction): Transaction {

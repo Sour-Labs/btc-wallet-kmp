@@ -493,7 +493,8 @@ class SyncManager internal constructor(
         // Probe each address first. A used address extends the gap, which derives new
         // keys, so repeat with only the new keys until a pass derives none. The
         // transactions are read after that, when the wallet knows all of its keys:
-        // the amount of a transaction is computed once, from the keys known then.
+        // the amount of a transaction is computed from the keys known then. A key that a
+        // failed probe hides corrects it in a later sync, which reads the new address.
         val seenPaths = mutableSetOf<String>()
         val probed = mutableListOf<Pair<WalletPublicKey, AddressResponse>>()
         val errors = mutableListOf<Exception>()

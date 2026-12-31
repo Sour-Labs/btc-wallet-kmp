@@ -9,7 +9,8 @@ import io.sourlabs.btc.wallet.models.WalletTransaction
  */
 interface TransactionStorage {
     /**
-     * Save a transaction to storage.
+     * Save a transaction to storage. Replaces a stored one with the same ID: the sync corrects
+     * the type, amount and fee of a transaction this way.
      */
     suspend fun saveTransaction(transaction: WalletTransaction)
 
