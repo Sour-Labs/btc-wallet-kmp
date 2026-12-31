@@ -552,19 +552,21 @@ class SyncManager internal constructor(
         val unreadPaths = unread.map { it.path }.toSet()
         // The full sync that saved this tip has settled what a reorg changed, so no suspects.
         val check = ChainCheck(lastBlock, StoredTip.KEPT, blocks, confirmed = emptyList())
+        val seenPaths = keys.mapNotNullTo(mutableSetOf()) { key -> key.path.takeUnless { it in unreadPaths } }
         val errors = scanAddresses(
             currentApi,
             // Also when a custom storage lost the mark, equal counts must not skip the read.
             unread.map { it.copy(lastSyncedChainTxCount = UNREAD_TX_COUNT) },
             check,
-            seenPaths = keys.mapNotNullTo(mutableSetOf()) { key -> key.path.takeUnless { it in unreadPaths } }
+            seenPaths
         )
         addressErrors = errors
-        correctCoins()
-        if (errors.keys == unreadPaths) return // Nothing was read.
-
-        setSynced()
-        _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
+        val coinsCorrected = correctCoins()
+        // An address that fails after its probe can still extend the gap. The scan then went on
+        // to new addresses, so the errors alone do not tell whether something was read.
+        val nothingRead = errors.keys == unreadPaths && seenPaths.size == keys.size
+        if (!nothingRead) setSynced()
+        if (!nothingRead || coinsCorrected) _events.emit(WalletEvent.BalanceUpdated(calculateBalance()))
     }
 
     /**
