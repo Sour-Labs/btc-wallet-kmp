@@ -62,7 +62,9 @@ data class WalletPublicKey(
     /**
      * Last seen confirmed (chain) tx_count for this address. Used by the sync
      * loop to detect deltas without re-fetching the full history. -1 when the last
-     * full sync did not read the address.
+     * full sync did not read the address. 0, with a null [lastSyncedChainTipTxid], also
+     * while the amount of a stored transaction of the address is still to be checked:
+     * [isUsed] tells whether the address has history.
      */
     val lastSyncedChainTxCount: Int = 0,
 
@@ -75,7 +77,8 @@ data class WalletPublicKey(
     /**
      * Newest confirmed txid seen at last sync. Acts as a content-addressed
      * cursor for paginated /txs/chain delta fetches; null means no chain
-     * history has been recorded yet (cold start or post-eviction).
+     * history is recorded (cold start, post-eviction, or an amount still to be checked,
+     * see [lastSyncedChainTxCount]).
      */
     val lastSyncedChainTipTxid: String? = null,
 

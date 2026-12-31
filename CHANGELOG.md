@@ -64,6 +64,15 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   storage must keep. The sync calls it when a chain reorg removed the block of a transaction
   (see Fixed). The hash of the stored `BlockInfo` can now be empty: the last sync then used
   an explorer whose chain ended below that block.
+- **Breaking for a custom `WalletStorage`: `TransactionStorage` has a new method,
+  `updateImpact(txId, type, amount, fee)`.** It must set these three values of the stored
+  transaction, and leave the others as they are. The sync calls it to correct a
+  transaction that was stored before the wallet knew all of its keys (see Fixed).
+- **Breaking for a `when` over `WalletEvent` with no `else`: there is a new event,
+  `TransactionCorrected(transaction)`.** The sync emits it after each such correction. An app
+  that keeps or shows the amounts from `TransactionReceived` must replace them with these.
+  A slow collector can miss events, so an app that keeps its own copy must also read
+  `transactions()` again each time that `syncState` becomes `Synced`.
 - A poll now asks for `/blocks/tip/hash`, and for `/blocks` only when the hash changed. A
   `SyncConfig.CustomApi` server must serve it, as Esplora and mempool.space do. It should
   serve `/block-height/{height}` too: without it, a sync after more than 10 blocks reads the
@@ -162,8 +171,14 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   sync first finds all the used addresses, and only then reads their transactions. It
   used to store a transaction before it had derived all the keys in it, so a payment
   could keep its change counted as spent, or a spend could show as incoming.
-  Transactions that an earlier version stored wrong stay as they are. To correct them,
-  call `clearData()` and then `start()`, which reads the whole history again.
+  When a failed request hides a used address, a transaction can still be stored wrong. The
+  later poll or full sync that finds the missing key now corrects its type, amount and fee,
+  and emits `TransactionCorrected`, not a second `TransactionReceived`. A sync corrects nothing
+  when it can still miss a used address, because of a failed request or an explorer that is
+  behind the stored tip: the next full sync that finds them all does.
+  Transactions that an earlier version stored wrong stay as they are, unless a sync reads
+  them again. To correct them all, call `clearData()` and then `start()`, which reads the
+  whole history again.
 - A payment to the same key under another script type, such as from a `BIP44` wallet to
   the `BIP84` wallet of the same extended key, now counts as spent. The sync used to
   count it as the wallet's own output and show only the fee. Rows that are already

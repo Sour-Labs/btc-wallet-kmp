@@ -20,7 +20,7 @@ import io.sourlabs.btc.wallet.storage.invalidateConflicts
  * Processes transactions and UTXOs from the API and updates storage.
  */
 class TransactionProcessor internal constructor(
-    private val publicKeyManager: PublicKeyManager,
+    private val walletScripts: WalletScripts,
     private val transactionStorage: TransactionStorage,
     private val utxoStorage: UnspentOutputStorage,
     private val addressConverter: AddressConverter,
@@ -30,7 +30,12 @@ class TransactionProcessor internal constructor(
     // The transactions that are stored as confirmed, but whose block can be gone.
     private val unsettledTxIds: Set<String>,
     // Called after each change of a stored transaction's status.
-    private val onStatusChanged: suspend (txId: String, old: TransactionStatus, new: TransactionStatus) -> Unit
+    private val onStatusChanged: suspend (txId: String, old: TransactionStatus, new: TransactionStatus) -> Unit,
+    // Called with a stored transaction whose type or amount differs by the keys known now, and
+    // with what it would be, or null when the explorer's answer can't tell. Those keys can also
+    // be fewer than when it was stored, so the caller decides whether to correct it. Without
+    // this callback, nothing is compared.
+    private val onImpactChanged: (suspend (old: WalletTransaction, new: WalletTransaction?) -> Unit)?
 ) {
     constructor(
         publicKeyManager: PublicKeyManager,
@@ -38,16 +43,18 @@ class TransactionProcessor internal constructor(
         utxoStorage: UnspentOutputStorage,
         addressConverter: AddressConverter
     ) : this(
-        publicKeyManager, transactionStorage, utxoStorage, addressConverter,
-        revertUpToHeight = Int.MAX_VALUE, unsettledTxIds = emptySet(), onStatusChanged = { _, _, _ -> }
+        WalletScripts(publicKeyManager, addressConverter), transactionStorage, utxoStorage, addressConverter,
+        revertUpToHeight = Int.MAX_VALUE, unsettledTxIds = emptySet(), onStatusChanged = { _, _, _ -> },
+        onImpactChanged = null
     )
 
     /**
      * Process transactions for an address and update storage. A pending transaction that
      * conflicts with one of them becomes [TransactionStatus.INVALID], and so does a relayed
      * one that conflicts with a confirmed one, even if the mempool still lists it: that answer
-     * can lag behind.
-     * @return list of new or updated transactions
+     * can lag behind. A stored transaction keeps its type, amount and fee: only
+     * [SyncManager] corrects them, because it can tell whether the wallet knows all of its keys.
+     * @return list of new transactions
      */
     suspend fun processTransactions(
         address: String,
@@ -75,6 +82,14 @@ class TransactionProcessor internal constructor(
         }
 
         return processedTxs
+    }
+
+    /** Compare the stored amounts of [transactions] with the keys known now, and change nothing else. */
+    internal suspend fun checkAmounts(transactions: List<ApiTransaction>) {
+        val report = onImpactChanged ?: return
+        for (apiTx in transactions) {
+            transactionStorage.getTransaction(apiTx.txid)?.let { reportChangedImpact(apiTx, it, report) }
+        }
     }
 
     /**
@@ -188,9 +203,54 @@ class TransactionProcessor internal constructor(
                 transactionStorage.updateStatus(apiTx.txid, TransactionStatus.RELAYED)
                 onStatusChanged(apiTx.txid, existing.status, TransactionStatus.RELAYED)
             }
+            if (onImpactChanged != null) reportChangedImpact(apiTx, existing, onImpactChanged)
             return null // Already processed
         }
 
+        val impact = walletImpact(apiTx) ?: return null
+
+        val status = if (apiTx.status.confirmed) {
+            TransactionStatus.CONFIRMED
+        } else {
+            TransactionStatus.RELAYED
+        }
+
+        val transaction = buildTransaction(apiTx)
+
+        return WalletTransaction(
+            txId = apiTx.txid,
+            transaction = transaction,
+            blockHeight = apiTx.status.blockHeight,
+            timestamp = apiTx.status.blockTime,
+            status = status,
+            type = impact.type,
+            amount = impact.amount,
+            fee = impact.fee
+        )
+    }
+
+    /**
+     * Call [report] if [apiTx], stored as [existing], has another type or amount by the keys
+     * known now, or if that can't be told.
+     */
+    private suspend fun reportChangedImpact(
+        apiTx: ApiTransaction,
+        existing: WalletTransaction,
+        report: suspend (old: WalletTransaction, new: WalletTransaction?) -> Unit
+    ) {
+        // An input of ours can be missing from the impact then, also when the amounts are equal.
+        if (!apiTx.hasAllPrevouts) return report(existing, null)
+        val impact = walletImpact(apiTx) ?: return
+        if (impact.type != existing.type || impact.amount != existing.amount) {
+            report(existing, existing.copy(type = impact.type, amount = impact.amount, fee = impact.fee))
+        }
+    }
+
+    /** What a transaction means for the wallet, by the keys that it knows now. */
+    private class WalletImpact(val type: TransactionType, val amount: Long, val fee: Long?)
+
+    /** The impact of [apiTx], or null when none of its inputs and outputs is ours. */
+    private suspend fun walletImpact(apiTx: ApiTransaction): WalletImpact? {
         // Calculate net amount for the wallet
         var inputAmount = 0L
         var outputAmount = 0L
@@ -204,8 +264,7 @@ class TransactionProcessor internal constructor(
             // Check if this input is from our wallet
             val addressInfo = addressConverter.parseAddress(prevAddress)
             if (addressInfo != null) {
-                val key = findWalletKey(addressInfo.scriptPubKey)
-                if (key != null) {
+                if (isOwnScript(addressInfo.scriptPubKey)) {
                     inputAmount += prevout.value
                     isOurs = true
                 }
@@ -218,8 +277,7 @@ class TransactionProcessor internal constructor(
 
             val addressInfo = addressConverter.parseAddress(address)
             if (addressInfo != null) {
-                val key = findWalletKey(addressInfo.scriptPubKey)
-                if (key != null) {
+                if (isOwnScript(addressInfo.scriptPubKey)) {
                     outputAmount += vout.value
                     isOurs = true
                 }
@@ -236,24 +294,7 @@ class TransactionProcessor internal constructor(
             else -> TransactionType.SELF
         }
 
-        val status = if (apiTx.status.confirmed) {
-            TransactionStatus.CONFIRMED
-        } else {
-            TransactionStatus.RELAYED
-        }
-
-        val transaction = buildTransaction(apiTx)
-
-        return WalletTransaction(
-            txId = apiTx.txid,
-            transaction = transaction,
-            blockHeight = apiTx.status.blockHeight,
-            timestamp = apiTx.status.blockTime,
-            status = status,
-            type = type,
-            amount = netAmount,
-            fee = if (type != TransactionType.INCOMING) apiTx.fee else null
-        )
+        return WalletImpact(type, netAmount, fee = if (type != TransactionType.INCOMING) apiTx.fee else null)
     }
 
     private fun buildTransaction(apiTx: ApiTransaction): Transaction {
@@ -321,30 +362,22 @@ class TransactionProcessor internal constructor(
     }
 
     /**
-     * The wallet's keys by the hex of their scriptPubKey. Built the first time a
-     * lookup is needed in this processor, with one script derivation per key. Each
-     * [TransactionProcessor] handles one address, so the index stays fresh for the
-     * lifetime of one [processTransactions] call: for the next address, a new
-     * processor is built and re-reads the key set.
+     * The scripts of the wallet's keys, from [walletScripts]. Read the first time a
+     * lookup is needed in this processor. Each [TransactionProcessor] handles one
+     * address, so the set stays fresh for the lifetime of one [processTransactions]
+     * call: for the next address, a new processor is built and re-reads the key set.
      *
      * The whole script must match, not only a pubkey hash in it: the wallet scans
      * one script type, so a coin sent to the same key under another type has left it.
      */
-    private var walletKeysByScriptPubKey: Map<String, WalletPublicKey>? = null
+    private var ownScripts: Set<ByteVector>? = null
 
-    private suspend fun findWalletKey(scriptPubKey: ByteArray): WalletPublicKey? {
-        val index = walletKeysByScriptPubKey
-            ?: publicKeyManager.getAllPublicKeys()
-                .associateBy { addressConverter.createScriptPubKey(it).toHexKey() }
-                .also { walletKeysByScriptPubKey = it }
-        return index[scriptPubKey.toHexKey()]
-    }
-
-    private fun ByteArray.toHexKey(): String = buildString(size * 2) {
-        for (byte in this@toHexKey) {
-            val v = byte.toInt() and 0xff
-            if (v < 0x10) append('0')
-            append(v.toString(16))
-        }
+    private suspend fun isOwnScript(scriptPubKey: ByteArray): Boolean {
+        val scripts = ownScripts ?: walletScripts.load().also { ownScripts = it }
+        return ByteVector(scriptPubKey) in scripts
     }
 }
+
+/** Whether the explorer gave the coin behind each input. */
+internal val ApiTransaction.hasAllPrevouts: Boolean
+    get() = vin.all { it.isCoinbase || it.prevout != null }

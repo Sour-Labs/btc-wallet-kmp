@@ -63,6 +63,12 @@ interface TransactionStorage {
     suspend fun revertConfirmation(txId: String)
 
     /**
+     * Correct what a stored transaction means for the wallet, and change nothing else of it. The
+     * sync calls this when it finds a key of the transaction that was not known before.
+     */
+    suspend fun updateImpact(txId: String, type: TransactionType, amount: Long, fee: Long?)
+
+    /**
      * Check if a transaction exists.
      */
     suspend fun exists(txId: String): Boolean

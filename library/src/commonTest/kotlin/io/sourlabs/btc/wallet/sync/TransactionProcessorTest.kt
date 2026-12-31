@@ -157,6 +157,96 @@ class TransactionProcessorTest {
         }
     }
 
+    /** A BIP-84 wallet with one stored transaction, which the explorer lists again. */
+    private inner class StoredTransaction {
+        val storage = InMemoryWalletStorage()
+        private val converter = AddressConverter(Network.MAINNET)
+        private val keys = PublicKeyManager(
+            HdWalletKeySource(HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP84, Network.MAINNET)),
+            storage.publicKeyStorage,
+            gapLimit = 5,
+        )
+
+        /** What the processor reported, as old to new, or to null when it can't tell. */
+        val changes = mutableListOf<Pair<WalletTransaction, WalletTransaction?>>()
+
+        /** Read a transaction that spends [own] and [foreign] sats, and pays [change] sats to the wallet. */
+        suspend fun process(own: Long, foreign: Long, change: Long, withPrevouts: Boolean = true) {
+            keys.initialize()
+            val ownAddress = converter.toAddress(keys.externalKeyAt(0))
+            fun input(address: String, value: Long, vout: Int): ApiVin {
+                val prevout = ApiVout("00", scriptPubKeyAddress = address, value = value)
+                return ApiVin("0".repeat(64), vout, prevout = if (withPrevouts) prevout else null)
+            }
+            val tx = ApiTransaction(
+                txid = "3".repeat(64),
+                version = 2,
+                locktime = 0,
+                vin = listOf(input(ownAddress, own, vout = 0), input(FOREIGN, foreign, vout = 1)),
+                vout = listOf(
+                    ApiVout("00", scriptPubKeyAddress = converter.toAddress(keys.externalKeyAt(1)), value = change),
+                    ApiVout("00", scriptPubKeyAddress = FOREIGN, value = own + foreign - change - 1_000),
+                ),
+                size = 200,
+                weight = 800,
+                fee = 1_000,
+                status = ApiTxStatus(confirmed = true, blockHeight = 100, blockTime = 5),
+            )
+            TransactionProcessor(
+                WalletScripts(keys, converter), storage.transactionStorage, storage.unspentOutputStorage, converter,
+                revertUpToHeight = Int.MAX_VALUE, unsettledTxIds = emptySet(), onStatusChanged = { _, _, _ -> },
+                onImpactChanged = { old, new -> changes += old to new },
+            ).processTransactions(ownAddress, listOf(tx), currentBlockHeight = 100)
+        }
+
+        suspend fun stored() = storage.transactionStorage.getTransaction("3".repeat(64))!!
+    }
+
+    @Test
+    fun aStoredSendWithChangeIsReportedAsUndecidedWithoutItsPrevouts() = runTest {
+        val wallet = StoredTransaction()
+        wallet.process(own = 1_000_000, foreign = 10_000, change = 400_000)
+        assertEquals(TransactionType.OUTGOING, wallet.stored().type)
+
+        // Only the change looks like ours now, as if 400,000 sats had come in.
+        wallet.process(own = 1_000_000, foreign = 10_000, change = 400_000, withPrevouts = false)
+
+        assertEquals(wallet.stored() to null, wallet.changes.single())
+    }
+
+    @Test
+    fun aWrongTypeIsReportedAlsoWhenTheAmountIsRight() = runTest {
+        val wallet = StoredTransaction()
+        wallet.process(own = 950_000, foreign = 100_000, change = 1_000_000)
+        val right = wallet.stored()
+        assertEquals(TransactionType.SELF, right.type)
+        assertEquals(50_000L, right.amount)
+
+        // As stored while neither the key of the input nor one of an equal output was known.
+        val wrong = right.copy(type = TransactionType.INCOMING, fee = null)
+        wallet.storage.transactionStorage.saveTransaction(wrong)
+        wallet.process(own = 950_000, foreign = 100_000, change = 1_000_000)
+
+        assertEquals(wrong to right, wallet.changes.single())
+    }
+
+    @Test
+    fun theProcessorAloneDoesNotCorrectAStoredAmount() = runTest {
+        val wallet = SameKeyPayment()
+        val status = ApiTxStatus(confirmed = false)
+        val row = wallet.process(withPrevout = true, status).single().copy(amount = -101_000)
+        wallet.storage.transactionStorage.saveTransaction(row)
+
+        wallet.process(withPrevout = true, status)
+
+        val stored = wallet.storage.transactionStorage.getTransaction(row.txId)
+        assertEquals(row, stored, "it can't tell whether the wallet knew more keys when it was stored")
+    }
+
+    private companion object {
+        const val FOREIGN = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+    }
+
     /**
      * Counts createScriptPubKey invocations so we can assert the processor
      * built its key index once instead of recomputing the scriptPubKey for
@@ -173,10 +263,10 @@ class TransactionProcessorTest {
     }
 
     /**
-     * Anchors PR-10 (audit finding H9). The pre-PR-10 findWalletKey path called
-     * createScriptPubKey for every wallet key on every P2SH / P2TR vout lookup,
-     * making the per-tx cost O(keys × vouts). After PR-10 the processor builds a
-     * scriptPubKey index once per address and then does O(1) map lookups.
+     * Anchors PR-10 (audit finding H9). The lookup of a vout once called
+     * createScriptPubKey for every wallet key, making the per-tx cost
+     * O(keys × vouts). Now [WalletScripts] derives the script of each key once,
+     * and the processor looks each vout up in that set.
      *
      * With 20 keys and 8 vouts hitting the script-pubkey path, the old code would
      * call createScriptPubKey at least 20 × 8 = 160 times. The new code calls it
@@ -184,7 +274,7 @@ class TransactionProcessorTest {
      * critically NOT proportional to the vout count.
      */
     @Test
-    fun findWalletKeyDoesNotRescanKeysPerVout() = runTest {
+    fun theProcessorDoesNotDeriveTheScriptsAgainForEachVout() = runTest {
         val hd = HDWalletManager.fromMnemonic(testMnemonic, "", Purpose.BIP49, Network.MAINNET)
         val converter = CountingAddressConverter(Network.MAINNET)
         val storage = InMemoryWalletStorage()

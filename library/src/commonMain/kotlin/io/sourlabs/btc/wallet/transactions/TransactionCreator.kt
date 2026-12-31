@@ -368,9 +368,8 @@ class TransactionCreator internal constructor(
         // Sum every output paying to one of our scriptPubKeys, not just the change
         // output: covers the self-send / consolidation case where the destination
         // address is also one of ours. Without this, a self-send's persisted
-        // `amount` is `-(destination + fee)` instead of the correct `-fee`, and
-        // the sync's "skip if txid exists" path in TransactionProcessor never
-        // gets a chance to fix it.
+        // `amount` is `-(destination + fee)` instead of the correct `-fee`,
+        // until a sync reads the transaction and corrects it.
         val walletScripts: List<ByteArray> = publicKeyManager.getAllPublicKeys()
             .map { addressConverter.createScriptPubKey(it) }
         val outputAmount = spend.transaction.txOut.sumOf { out ->

@@ -458,6 +458,9 @@ wallet.events.collect { event ->
             println("New balance: ${event.balance.total}")
         is WalletEvent.TransactionReceived ->
             println("Received: ${event.transaction.amount} sats")
+        is WalletEvent.TransactionCorrected ->
+            // Replaces what you stored or showed for the same txId.
+            println("Corrected ${event.transaction.txId}: ${event.transaction.amount} sats")
         is WalletEvent.TransactionSent ->
             println("Sent: ${event.transaction.txId}")
         is WalletEvent.TransactionStatusChanged ->
@@ -470,6 +473,8 @@ wallet.events.collect { event ->
     }
 }
 ```
+
+A slow collector can miss events: the stream drops the oldest ones when its buffer is full. If your app keeps its own copy of the history, read `transactions()` again each time that `syncState` becomes `Synced`.
 
 ## Custom Storage
 

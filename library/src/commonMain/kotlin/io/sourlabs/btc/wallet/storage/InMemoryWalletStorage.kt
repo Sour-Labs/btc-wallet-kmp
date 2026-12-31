@@ -147,6 +147,17 @@ private class InMemoryTransactionStorage : TransactionStorage {
         }
     }
 
+    override suspend fun updateImpact(
+        txId: String,
+        type: TransactionType,
+        amount: Long,
+        fee: Long?
+    ): Unit = mutex.withLock {
+        transactions[txId]?.let { tx ->
+            transactions[txId] = tx.copy(type = type, amount = amount, fee = fee)
+        }
+    }
+
     override suspend fun exists(txId: String): Boolean = mutex.withLock {
         transactions.containsKey(txId)
     }
