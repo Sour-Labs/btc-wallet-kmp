@@ -7,7 +7,7 @@ import io.sourlabs.btc.wallet.models.WalletPublicKey
  */
 interface PublicKeyStorage {
     /**
-     * Save a public key to storage.
+     * Save a public key to storage, in place of a stored one with the same path.
      */
     suspend fun saveKey(key: WalletPublicKey)
 

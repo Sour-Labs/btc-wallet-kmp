@@ -298,7 +298,7 @@ What a failed `send` leaves behind depends on its cause:
   then shows it as pending and counts its coins as locked, and a retry would pay a second time
   from other coins. If it never arrived, the next full sync frees its coins, and it becomes
   `INVALID` once the network has a later transaction that spends one of them. To take it out of
-  the history, see [Removing a Pending Transaction](#removing-a-pending-transaction).
+  the history before that, see [Removing a Pending Transaction](#removing-a-pending-transaction).
 
 ### Creating Transactions Without Broadcasting
 
@@ -356,6 +356,14 @@ try {
 **Warn the user first.** This does not cancel the payment. Anyone who has the signed transaction
 can still broadcast it, until another transaction spends one of its inputs. If it arrives after
 all, a later sync adds it again, and a new payment from other coins has then paid twice.
+
+Two limits:
+
+- Only a pending transaction can be removed. One that became `INVALID` reserves no coins, but it
+  stays in the history until `clearData()`.
+- When another pending transaction spends the same coin, the coin stays reserved until you remove
+  that one too. That happens when a full sync freed the coin of a `send` that never arrived, and
+  a later transaction took it.
 
 ### Signing with a Hardware Wallet (PSBT)
 

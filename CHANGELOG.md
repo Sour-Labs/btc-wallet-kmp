@@ -16,6 +16,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   removes nothing when the transaction is not pending, when the explorer knows it, or when the
   explorer can't be asked. It does not cancel the payment: the signed transaction can still be
   broadcast until another one spends one of its inputs, so warn the user before you offer it.
+  An `INVALID` transaction can't be removed, and a coin that another pending transaction spends
+  too stays reserved until that one is also removed. In a custom `WalletStorage`, `saveKey` must
+  replace a stored key with the same path, so that a removal can free the change address.
 
 ### Changed
 
@@ -103,8 +106,9 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   a block. An unconfirmed transaction that spends an output of an invalid one becomes `INVALID`
   too, and the outputs of an invalid one leave the balance. If a full sync finds the
   transaction on the network after all, it becomes `RELAYED` or `CONFIRMED`.
-- `send`, `broadcastSigned`, the two create calls and `clearData()` now wait for each other, so
-  `clearData()` can take as long as a broadcast that is running.
+- `send`, `broadcastSigned`, `broadcastTransaction`, the two create calls,
+  `removePendingTransaction` and `clearData()` now wait for each other, so each of them can take
+  as long as a broadcast that is running.
 - `send` and `broadcastSigned` now succeed when the explorer answers that the network has
   the transaction already.
 - Coin selection now decides between equal coins by their id, not by the order in which the

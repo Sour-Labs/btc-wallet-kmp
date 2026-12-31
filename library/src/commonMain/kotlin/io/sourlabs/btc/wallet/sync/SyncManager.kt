@@ -1,6 +1,8 @@
 package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
+import fr.acinq.bitcoin.ByteVector
+import fr.acinq.bitcoin.Transaction
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
@@ -50,6 +52,9 @@ private const val NOT_COMPARED = ""
 // unaffected: it still reports failure immediately after all fallback configs
 // are exhausted.
 private const val INCREMENTAL_FAILURE_TOLERANCE = 2
+
+// How long removePendingTransaction() asks the explorer, with all retries. Sends wait for it.
+private const val REMOVAL_TIMEOUT_MS = 15_000L
 
 private val log = Logger.withTag("SyncManager")
 
@@ -439,32 +444,73 @@ class SyncManager internal constructor(
 
     /** See [io.sourlabs.btc.wallet.api.BitcoinKit.removePendingTransaction]. */
     internal suspend fun removePendingTransaction(txId: String) {
-        requirePending(txId)
+        val tx = requirePending(txId).transaction
         val currentApi = api ?: throw TransactionRemovalException.ExplorerUnavailable(txId, NoExplorerClientException())
         val isKnown = try {
-            currentApi.getTransaction(txId)
-            true
+            withTimeout(REMOVAL_TIMEOUT_MS) { isKnown(currentApi, txId) }
         } catch (e: Exception) {
-            // stop() closes the client, which can look like a cancellation of this call.
+            // The timeout looks like a cancellation of this call. So can stop(), which closes the client.
             currentCoroutineContext().ensureActive()
-            if (!e.isNotFound()) throw TransactionRemovalException.ExplorerUnavailable(txId, e)
-            false
+            throw TransactionRemovalException.ExplorerUnavailable(txId, e)
         }
         if (isKnown) throw TransactionRemovalException.KnownToExplorer(txId)
 
-        // All keys: a deleted coin no longer tells which key it had. For an address that never
-        // had a transaction, the read costs no extra request.
-        publicKeyManager.changeCoins(publicKeyManager.getAllPublicKeys(), reread = true) {
+        val keyByScript = publicKeyManager.getAllPublicKeys()
+            .associateBy { ByteVector(addressConverter.createScriptPubKey(it)) }
+        publicKeyManager.rereadCoins(
+            inputKeys(tx, keyByScript),
             // A sync can have found the transaction since.
-            requirePending(txId)
+            check = { requirePending(txId) }
+        ) {
+            val changePaths = ownChangePaths(txId, tx, keyByScript)
             transactionStorage.deleteTransaction(txId)
+            changePaths.forEach { publicKeyManager.markAsUnused(it) }
         }
         log.i { "Removed pending txId=$txId, which the explorer does not know" }
     }
 
-    private suspend fun requirePending(txId: String) {
-        val status = transactionStorage.getTransaction(txId)?.status
-        if (status != TransactionStatus.PENDING) throw TransactionRemovalException.NotPending(txId, status)
+    /** Whether the explorer knows the transaction [txId]. Throws when it can't tell. */
+    private suspend fun isKnown(currentApi: BlockchainExplorerApi, txId: String): Boolean = try {
+        currentApi.getTransaction(txId)
+        true
+    } catch (e: Exception) {
+        if (!e.isNotFound()) throw e
+        // With a wrong base URL, a server answers 404 to everything. This request must succeed.
+        check(currentApi.getBlocks().isNotEmpty()) { "The explorer returned no blocks" }
+        false
+    }
+
+    /**
+     * The keys of the coins that [tx] spends. A deleted coin no longer tells its key, but the
+     * stored transaction that it comes from does. If one key stays unknown, all keys.
+     */
+    private suspend fun inputKeys(
+        tx: Transaction,
+        keyByScript: Map<ByteVector, WalletPublicKey>
+    ): Collection<WalletPublicKey> = tx.txIn.map { input ->
+        val coin = input.outPoint
+        val script = utxoStorage.getUtxo(UnspentOutput.idOf(coin))?.let { ByteVector(it.scriptPubKey) }
+            ?: transactionStorage.getTransaction(coin.txid.toString())
+                ?.transaction?.txOut?.getOrNull(coin.index.toInt())?.publicKeyScript
+        keyByScript[script] ?: return keyByScript.values
+    }
+
+    /** The paths of the change keys that [tx], stored as [txId], pays to, and no other stored transaction. */
+    private suspend fun ownChangePaths(
+        txId: String,
+        tx: Transaction,
+        keyByScript: Map<ByteVector, WalletPublicKey>
+    ): Set<String> {
+        fun Transaction.changePaths() =
+            txOut.mapNotNull { keyByScript[it.publicKeyScript] }.filter { !it.isExternal }.map { it.path }.toSet()
+        val others = transactionStorage.getTransactions().filter { it.txId != txId }
+        return tx.changePaths() - others.flatMap { it.transaction.changePaths() }.toSet()
+    }
+
+    private suspend fun requirePending(txId: String): WalletTransaction {
+        val tx = transactionStorage.getTransaction(txId)
+        if (tx?.status != TransactionStatus.PENDING) throw TransactionRemovalException.NotPending(txId, tx?.status)
+        return tx
     }
 
     /**
@@ -1339,11 +1385,13 @@ class SyncManager internal constructor(
 
                 if (apiTx.status.confirmed && apiTx.status.blockHeight != null) {
                     log.i { "Tx confirmed: txId=${tx.txId} at height=${apiTx.status.blockHeight}" }
-                    transactionStorage.updateConfirmation(
-                        tx.txId,
-                        apiTx.status.blockHeight,
-                        apiTx.status.blockTime ?: 0
-                    )
+                    storeSeen(tx) {
+                        transactionStorage.updateConfirmation(
+                            tx.txId,
+                            apiTx.status.blockHeight,
+                            apiTx.status.blockTime ?: 0
+                        )
+                    }
                     changedTxIds += tx.txId
 
                     _events.emit(
@@ -1355,7 +1403,7 @@ class SyncManager internal constructor(
                     )
                 } else if (tx.status == TransactionStatus.PENDING) {
                     // The explorer knows it, so from now on its list of coins counts.
-                    transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED)
+                    storeSeen(tx) { transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED) }
                     _events.emit(
                         WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
                     )
@@ -1376,6 +1424,17 @@ class SyncManager internal constructor(
         }
         correctCoins()
     }
+
+    /**
+     * [update] the stored [tx], which the explorer knows, under the lock of
+     * [removePendingTransaction]. If that removed it while the explorer answered, it comes back:
+     * the network has it after all.
+     */
+    private suspend fun storeSeen(tx: WalletTransaction, update: suspend () -> Unit) =
+        publicKeyManager.changeCoins(emptyList(), reread = false) {
+            if (transactionStorage.getTransaction(tx.txId) == null) transactionStorage.saveTransaction(tx)
+            update()
+        }
 
     /**
      * Whether [status], of a transaction that lost its block, can still name that block: a
