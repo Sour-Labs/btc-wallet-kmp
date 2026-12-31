@@ -151,8 +151,8 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
   address before the spend. It reads that address again.
 - One full sync now finds every address of a restored wallet that is within the gap
   limit. It also scans the keys that it derives when a used address extends the gap,
-  and repeats until no new keys appear (at most 50 passes; the next full sync scans
-  what is left). These keys used to wait for the next full sync, so the balance could
+  and repeats until no new keys appear (at most 50 passes; the next poll or full sync
+  scans what is left). These keys used to wait for the next full sync, so the balance could
   read too low and the receive address could be one that was used before.
 - The gap limit is now counted from the last used address, as in BIP-44 and as
   `BitcoinKit.scanWallet` does. Unused addresses before it used to count too, so a
@@ -178,14 +178,17 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 - A full sync that could not update some addresses no longer ends in a clean
   `SyncState.Synced`. The new `Synced.failedAddresses` gives the count, from a new
   `SyncState.Warning` in `warnings`, so an app can tell that the balance may miss funds.
-  A `WalletEvent.WalletError` reports it too. The warning stays until a full sync reads
-  every address, at the next new block or on a `refresh()`. It also stays after a
-  restart: `PublicKeyStorage.updateSyncState` gets a `chainTxCount` of -1 for an address
-  that is not read yet, which a custom storage must keep.
+  A `WalletEvent.WalletError` reports it too. The warning stays until every address is
+  read. It also stays after a restart: `PublicKeyStorage.updateSyncState` gets a
+  `chainTxCount` of -1 for an address that is not read yet, which a custom storage must keep.
+- After such a sync, each poll now reads only the missing addresses again, also when there
+  is no new block, and clears the warning when it has read them all. They used to wait for
+  the next block or a `refresh()`, so the balance could stay too low for that time. The
+  state stays `Synced` meanwhile, and a poll that reads one emits `BalanceUpdated`.
 - A full sync in which every address failed now counts as a failure. At a start it moves
   on to the next fallback configuration, or ends in `SyncState.Error`.
 - `failedAddresses` also counts the addresses that a cancelled full sync at a new block
-  did not finish, the new addresses that a full sync leaves for the next one after 50
+  did not finish, the new addresses that a full sync leaves unread after 50
   passes, and every address on a start in `IncrementalOnly` with no earlier sync.
 - A `refresh()` whose caller is cancelled no longer leaves the state at `Syncing`.
 - `Synced.usedFallback` stays true for as long as the fallback is in use. A poll or a

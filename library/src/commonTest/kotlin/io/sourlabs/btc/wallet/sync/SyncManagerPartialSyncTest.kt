@@ -142,12 +142,16 @@ class SyncManagerPartialSyncTest {
         private val release = Channel<Unit>(Channel.UNLIMITED)
         private var holding = false
 
+        /** The paths that the polls asked for, without the one that is held. */
+        val requests = mutableListOf<String>()
+
         init {
             onRequest = { path ->
                 if (path == "/blocks/tip/hash") {
                     reached.send(Unit)
                     release.receive()
                 }
+                requests += path
             }
         }
 
@@ -219,12 +223,12 @@ class SyncManagerPartialSyncTest {
     }
 
     @Test
-    fun theWarningStaysUntilAFullSyncReadsEveryAddress() = runTest {
+    fun theWarningStaysUntilEveryAddressIsRead() = runTest {
         val manager = manager()
         manager.start(backgroundScope, SyncMode.Continuous)
         assertEquals(1, manager.awaitSynced().warnings.single().failedAddresses)
 
-        // Two failed polls surface an error. The poll that recovers does not read the address.
+        // Two failed polls surface an error. The poll that recovers can't read the address either.
         tipFails = true
         manager.syncState.first { it is SyncState.Error }
         tipFails = false
@@ -236,6 +240,49 @@ class SyncManagerPartialSyncTest {
         height++
         manager.syncState.first { it is SyncState.Synced && it.warnings.isEmpty() }
         manager.stop()
+    }
+
+    @Test
+    fun theNextPollReadsAFailedAddressAgainWithoutANewBlock() = runTest {
+        // Also on a storage that loses the mark of the address.
+        for (storage in listOf(InMemoryWalletStorage(), StorageWithoutUnreadMark(throws = false))) {
+            val manager = manager(storage = storage)
+            val missed = failingAddress
+            val states = mutableListOf<SyncState>()
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                manager.events.filterIsInstance<WalletEvent.SyncStateChanged>().collect { states += it.state }
+            }
+            manager.start(backgroundScope, SyncMode.Continuous)
+            val partial = manager.awaitSynced()
+            assertEquals(1, partial.failedAddresses)
+            val polls = HeldPolls()
+
+            // It fails again: the warning stays, and polls that go on failing are no error.
+            repeat(3) { polls.runOne() }
+            assertEquals<SyncState>(partial, manager.syncState.value)
+            assertEquals(3, polls.requests.count { it == "/address/$missed" })
+
+            // The same when the explorer refuses the blocks.
+            blocksFail = true
+            repeat(3) { polls.runOne() }
+            assertEquals<SyncState>(partial, manager.syncState.value)
+            blocksFail = false
+
+            failingAddress = null
+            polls.requests.clear()
+            states.clear()
+            polls.runOne()
+            assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+            assertEquals(listOf("/address/$missed"), polls.requests.filter { it.startsWith("/address/") })
+            assertTrue(states.none { it is SyncState.Syncing }, "$states")
+
+            // Nothing is left to read.
+            polls.requests.clear()
+            polls.runOne()
+            assertEquals(listOf("/blocks/tip/hash"), polls.requests)
+            manager.stop()
+            onRequest = {}
+        }
     }
 
     @Test
@@ -290,7 +337,7 @@ class SyncManagerPartialSyncTest {
 
         allAddressesFail = true
         manager.refresh()
-        // The poll that recovers has no new block, so it reads no address.
+        // The poll that recovers can't read them either.
         val recovered = manager.syncState.first { it is SyncState.Synced } as SyncState.Synced
         assertEquals(4, recovered.failedAddresses)
         manager.stop()
@@ -379,8 +426,9 @@ class SyncManagerPartialSyncTest {
         refresh.cancelAndJoin()
         assertEquals<SyncState>(before, manager.syncState.value)
 
-        // The next poll has no new block, but it can count the unread addresses again.
+        // The next poll can read no address, but it can count the unread ones again.
         storage.broken = false
+        allAddressesFail = true
         val polls = HeldPolls()
         polls.runOne()
         val after = assertIs<SyncState.Synced>(manager.syncState.value)

@@ -648,6 +648,35 @@ class SyncManagerReorgTest {
     }
 
     @Test
+    fun aPollWithoutANewBlockFindsTheCoinsOfAnAddressThatFailed() = runTest {
+        startSynced(Payment(A, 1_000, 90))
+
+        tipHeight = 101
+        payments = listOf(Payment(A, 1_000, 90), Payment(B, 500, 101))
+        isRefused = { it.startsWith("/address/$address") }
+        onePoll()
+        assertEquals(1, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals("old101", storage.blockInfoStorage.getLastBlockInfo()?.hash)
+        assertEquals(BalanceInfo(spendable = 1_000, unconfirmed = 0, locked = 0), lastBalance())
+
+        // A server on another chain gives the blocks, so no address is read against them.
+        isRefused = { false }
+        forkHeight = 101
+        isOldServer = { it == "/blocks/tip/hash" }
+        requests.clear()
+        onePoll()
+        assertEquals(listOf("/blocks/tip/hash", "/blocks"), requests)
+        assertEquals(1, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+
+        forkHeight = Int.MAX_VALUE
+        isOldServer = { false }
+        onePoll()
+        assertEquals(0, assertIs<SyncState.Synced>(manager.syncState.value).failedAddresses)
+        assertEquals(101, stored(B).blockHeight)
+        assertEquals(BalanceInfo(spendable = 1_500, unconfirmed = 0, locked = 0), lastBalance())
+    }
+
+    @Test
     fun aPollWithoutAReorgReadsNoMoreThanBefore() = runTest {
         startSynced(Payment(A, 1_000, 100))
 
