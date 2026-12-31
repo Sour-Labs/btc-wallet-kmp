@@ -48,6 +48,12 @@ interface PublicKeyStorage {
     suspend fun markAsUsed(path: String)
 
     /**
+     * Mark a key as unused again, and leave its other values as they are. The wallet calls it
+     * for the change address of a pending transaction that was removed.
+     */
+    suspend fun markAsUnused(path: String)
+
+    /**
      * Persist the per-address sync state used by the delta-fetch algorithm.
      * @param chainTxCount confirmed tx count, or -1 while a full sync has not read
      * the address. Store it as it is: a restart needs it to report the gap. It is 0, with a

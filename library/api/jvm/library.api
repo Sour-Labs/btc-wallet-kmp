@@ -29,6 +29,7 @@ public final class io/sourlabs/btc/wallet/api/BitcoinKit {
 	public final fun parseAddress (Ljava/lang/String;)Lio/sourlabs/btc/wallet/keys/AddressConverter$AddressInfo;
 	public final fun receiveAddress (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun refresh (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun removePendingTransaction (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun send-bMdYcbs (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun send-bMdYcbs$default (Lio/sourlabs/btc/wallet/api/BitcoinKit;Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun sendInfo (Ljava/lang/String;JJLio/sourlabs/btc/wallet/utxo/SelectionStrategy;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -177,6 +178,28 @@ public final class io/sourlabs/btc/wallet/api/SigningException : io/sourlabs/btc
 public final class io/sourlabs/btc/wallet/api/SyncException : io/sourlabs/btc/wallet/api/WalletException {
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public abstract class io/sourlabs/btc/wallet/api/TransactionRemovalException : io/sourlabs/btc/wallet/api/WalletException {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/sourlabs/btc/wallet/api/TransactionRemovalException$ExplorerUnavailable : io/sourlabs/btc/wallet/api/TransactionRemovalException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getTxId ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/TransactionRemovalException$KnownToExplorer : io/sourlabs/btc/wallet/api/TransactionRemovalException {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getTxId ()Ljava/lang/String;
+}
+
+public final class io/sourlabs/btc/wallet/api/TransactionRemovalException$NotPending : io/sourlabs/btc/wallet/api/TransactionRemovalException {
+	public fun <init> (Ljava/lang/String;Lio/sourlabs/btc/wallet/models/TransactionStatus;)V
+	public final fun getStatus ()Lio/sourlabs/btc/wallet/models/TransactionStatus;
+	public final fun getTxId ()Ljava/lang/String;
 }
 
 public class io/sourlabs/btc/wallet/api/WalletException : java/lang/Exception {
@@ -1160,6 +1183,7 @@ public abstract interface class io/sourlabs/btc/wallet/storage/PublicKeyStorage 
 	public abstract fun getAllKeys (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getUnusedKeys (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun markAsUnused (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markAsUsed (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveKey (Lio/sourlabs/btc/wallet/models/WalletPublicKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveKeys (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

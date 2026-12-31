@@ -1,9 +1,12 @@
 package io.sourlabs.btc.wallet.sync
 
 import co.touchlab.kermit.Logger
+import fr.acinq.bitcoin.ByteVector
+import fr.acinq.bitcoin.Transaction
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
+import io.sourlabs.btc.wallet.api.TransactionRemovalException
 import io.sourlabs.btc.wallet.core.SyncConfig
 import io.sourlabs.btc.wallet.keys.AddressConverter
 import io.sourlabs.btc.wallet.keys.PublicKeyManager
@@ -49,6 +52,9 @@ private const val NOT_COMPARED = ""
 // unaffected: it still reports failure immediately after all fallback configs
 // are exhausted.
 private const val INCREMENTAL_FAILURE_TOLERANCE = 2
+
+// How long removePendingTransaction() asks the explorer, with all retries. Sends wait for it.
+internal const val REMOVAL_TIMEOUT_MS = 15_000L
 
 private val log = Logger.withTag("SyncManager")
 
@@ -135,6 +141,9 @@ class SyncManager internal constructor(
 
     // Shared by all address reads. Used only under syncMutex.
     private val walletScripts = WalletScripts(publicKeyManager, addressConverter)
+
+    // For removePendingTransaction(), which does not hold syncMutex.
+    private val removalScripts = WalletScripts(publicKeyManager, addressConverter)
 
     /** What the last read of an address left open: the [txIds] whose stored amount it could not check. */
     private class OpenAmounts(val chainTxCount: Int, val chainTipTxid: String?, val txIds: Set<String>)
@@ -436,6 +445,100 @@ class SyncManager internal constructor(
         return currentApi.getRawTransaction(txId)
     }
 
+    /** See [io.sourlabs.btc.wallet.api.BitcoinKit.removePendingTransaction], which runs one at a time. */
+    internal suspend fun removePendingTransaction(txId: String) {
+        val tx = requirePending(txId).transaction
+        val currentApi = api ?: throw TransactionRemovalException.ExplorerUnavailable(txId, NoExplorerClientException())
+        val isKnown = try {
+            withTimeout(REMOVAL_TIMEOUT_MS) { isKnown(currentApi, txId) }
+        } catch (e: Exception) {
+            // The timeout looks like a cancellation of this call. So can stop(), which closes the client.
+            currentCoroutineContext().ensureActive()
+            throw TransactionRemovalException.ExplorerUnavailable(txId, e)
+        }
+        if (isKnown) throw TransactionRemovalException.KnownToExplorer(txId)
+
+        val keyByScript = removalScripts.load()
+        val inputPaths = inputPaths(tx, keyByScript)
+        publicKeyManager.withCoinsLock {
+            // A sync can have found the transaction since.
+            requirePending(txId)
+            val changePaths = ownChangePaths(txId, tx, keyByScript)
+            currentCoroutineContext().ensureActive()
+            // Once the entry is gone, no later call can free its change address.
+            withContext(NonCancellable) {
+                publicKeyManager.markToReread(inputPaths)
+                transactionStorage.deleteTransaction(txId)
+                changePaths.forEach { publicKeyManager.markAsUnused(it) }
+            }
+        }
+        log.i { "Removed pending txId=$txId, which the explorer does not know" }
+    }
+
+    /** Whether the explorer knows the transaction [txId]. Throws when it can't tell. */
+    private suspend fun isKnown(currentApi: BlockchainExplorerApi, txId: String): Boolean = try {
+        currentApi.getTransaction(txId)
+        true
+    } catch (e: Exception) {
+        if (!e.isNotFound()) throw e
+        // With a wrong base URL, a server answers 404 to everything. One that lags behind, or is on
+        // another chain, can lack a transaction that is in a block. So its chain must have the
+        // stored tip. After a reorg, the next sync stores the new one.
+        val storedTip = blockInfoStorage.getLastBlockInfo()
+        val blocks = currentApi.getBlocks()
+        check(blocks.isNotEmpty()) { "The explorer returned no blocks" }
+        check(storedTip == null || blocks.first().height >= storedTip.height) {
+            "The explorer is at height ${blocks.first().height}, behind the stored tip ${storedTip?.height}"
+        }
+        check(compareStoredTip(currentApi, storedTip, blocks) == StoredTip.KEPT) {
+            "The explorer's chain is not known to have the stored tip ${storedTip?.height}"
+        }
+        false
+    }
+
+    /**
+     * The key paths of the coins that [tx] spends. A deleted coin no longer tells its path, but
+     * the stored transaction that it comes from does. If one path stays unknown, those of all keys.
+     */
+    private suspend fun inputPaths(
+        tx: Transaction,
+        keyByScript: Map<ByteVector, WalletPublicKey>
+    ): List<String> = tx.txIn.map { input ->
+        val coin = input.outPoint
+        utxoStorage.getUtxo(UnspentOutput.idOf(coin))?.publicKeyPath
+            ?: transactionStorage.getTransaction(coin.txid.toString())
+                ?.transaction?.txOut?.getOrNull(coin.index.toInt())
+                ?.let { keyByScript[it.publicKeyScript]?.path }
+            ?: return keyByScript.values.map { it.path }
+    }
+
+    /**
+     * The paths of the change keys that can be unused again without [tx], stored as [txId]. The
+     * caller holds the lock of [PublicKeyManager.withCoinsLock].
+     */
+    private suspend fun ownChangePaths(
+        txId: String,
+        tx: Transaction,
+        keyByScript: Map<ByteVector, WalletPublicKey>
+    ): List<String> {
+        val scripts = tx.txOut.map { it.publicKeyScript }.filter { script ->
+            val key = keyByScript[script]
+            key != null && !key.isExternal && publicKeyManager.canMarkAsUnused(key.path)
+        }
+        // Most often there is at most one. Without any, do not read the whole history.
+        if (scripts.isEmpty()) return emptyList()
+        val others = transactionStorage.getTransactions().filter { it.txId != txId }
+        return scripts
+            .filter { script -> others.none { other -> other.transaction.txOut.any { it.publicKeyScript == script } } }
+            .map { keyByScript.getValue(it).path }
+    }
+
+    private suspend fun requirePending(txId: String): WalletTransaction {
+        val tx = transactionStorage.getTransaction(txId)
+        if (tx?.status != TransactionStatus.PENDING) throw TransactionRemovalException.NotPending(txId, tx?.status)
+        return tx
+    }
+
     /**
      * Get current block height.
      */
@@ -638,8 +741,9 @@ class SyncManager internal constructor(
 
                 try {
                     val addressInfo = currentApi.getAddress(address)
-                    if (!key.isUsed && addressInfo.chainStats.txCount + addressInfo.mempoolStats.txCount > 0) {
-                        publicKeyManager.markAsUsed(key.path)
+                    if (addressInfo.chainStats.txCount + addressInfo.mempoolStats.txCount > 0) {
+                        // Also when this copy of the key is used: a removal can have undone that.
+                        publicKeyManager.withCoinsLock { publicKeyManager.recordHistory(key.path) }
                     }
                     probed += key to addressInfo
                 } catch (e: CancellationException) {
@@ -771,11 +875,11 @@ class SyncManager internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.w(e) { "Full sync: no block hash for height ${stored.height}, checking the recent transactions" }
+            log.w(e) { "No block hash for height ${stored.height}, so the stored tip can't be compared" }
             return StoredTip.UNKNOWN
         }
         if (hash == stored.hash) return StoredTip.KEPT
-        log.i { "Full sync: chain reorg, the block at height ${stored.height} is no longer ${stored.hash}" }
+        log.i { "Chain reorg: the block at height ${stored.height} is no longer ${stored.hash}" }
         return StoredTip.REPLACED
     }
 
@@ -1308,11 +1412,13 @@ class SyncManager internal constructor(
 
                 if (apiTx.status.confirmed && apiTx.status.blockHeight != null) {
                     log.i { "Tx confirmed: txId=${tx.txId} at height=${apiTx.status.blockHeight}" }
-                    transactionStorage.updateConfirmation(
-                        tx.txId,
-                        apiTx.status.blockHeight,
-                        apiTx.status.blockTime ?: 0
-                    )
+                    storeSeen(tx) {
+                        transactionStorage.updateConfirmation(
+                            tx.txId,
+                            apiTx.status.blockHeight,
+                            apiTx.status.blockTime ?: 0
+                        )
+                    }
                     changedTxIds += tx.txId
 
                     _events.emit(
@@ -1324,7 +1430,7 @@ class SyncManager internal constructor(
                     )
                 } else if (tx.status == TransactionStatus.PENDING) {
                     // The explorer knows it, so from now on its list of coins counts.
-                    transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED)
+                    storeSeen(tx) { transactionStorage.updateStatus(tx.txId, TransactionStatus.RELAYED) }
                     _events.emit(
                         WalletEvent.TransactionStatusChanged(tx.txId, tx.status, TransactionStatus.RELAYED)
                     )
@@ -1345,6 +1451,23 @@ class SyncManager internal constructor(
         }
         correctCoins()
     }
+
+    /**
+     * [update] the stored [tx], which the explorer knows, under the lock of
+     * [removePendingTransaction]. If that removed it while the explorer answered, it comes back:
+     * the network has it after all. Its change address is then used again.
+     */
+    private suspend fun storeSeen(tx: WalletTransaction, update: suspend () -> Unit) =
+        publicKeyManager.withCoinsLock {
+            if (transactionStorage.getTransaction(tx.txId) == null) {
+                val keyByScript = walletScripts.load()
+                // First, so that a failure in between never leaves the entry with a free address.
+                tx.transaction.txOut.mapNotNull { keyByScript[it.publicKeyScript] }
+                    .forEach { publicKeyManager.recordHistory(it.path) }
+                transactionStorage.saveTransaction(tx)
+            }
+            update()
+        }
 
     /**
      * Whether [status], of a transaction that lost its block, can still name that block: a

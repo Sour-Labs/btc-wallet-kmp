@@ -82,7 +82,8 @@ class BitcoinKit private constructor(
 
     // Held from the selection of coins until the spend is recorded. In send() and
     // broadcastSigned() that spans the broadcast, so a call in parallel can't take the same
-    // coins or change address.
+    // coins or change address. Also held by broadcastTransaction() and by a removal, so that a
+    // transaction is not removed while it is on its way to the explorer.
     private val spendMutex = Mutex()
 
     // Lifecycle
@@ -215,6 +216,41 @@ class BitcoinKit private constructor(
         return storage.transactionStorage.getTransaction(txId)
     }
 
+    /**
+     * Remove the pending transaction [txId] from [transactions], after a [send] or
+     * [broadcastSigned] that never arrived, or a [createTransaction] that was never broadcast.
+     * The next full sync, such as a [refresh], brings its coins back if the explorer still
+     * lists them. The call itself does not change the balance. A change address that only this
+     * transaction used can be used again.
+     *
+     * A coin that another pending transaction spends too stays reserved until that one is also
+     * removed. Two can share a coin when the first is a [send] that never arrived: a full sync
+     * freed its coin, and the second one took it.
+     *
+     * **Warn the user before you offer this.** It does not cancel the payment: anyone who has
+     * the signed transaction can still broadcast it, until another transaction spends one of
+     * its inputs. That the explorer does not know it is no proof that it never arrives, least of
+     * all shortly after a broadcast. If it does arrive, a later sync adds it again, and a new
+     * payment from other coins has then paid twice.
+     *
+     * Asks the explorer first, for at most 15 seconds, so it needs a running sync, as
+     * [broadcastTransaction] does. Waits for a [send], [broadcastSigned] or
+     * [broadcastTransaction] that is running, and they wait for this call. When the storage
+     * fails to mark the coins for the next full sync, its exception is thrown and the
+     * transaction stays.
+     *
+     * @throws TransactionRemovalException.NotPending if the wallet does not have the
+     *   transaction, or has it with a status other than [TransactionStatus.PENDING]. So one that
+     *   became [TransactionStatus.INVALID], which reserves no coins, stays until [clearData].
+     * @throws TransactionRemovalException.KnownToExplorer if the explorer knows the transaction
+     * @throws TransactionRemovalException.ExplorerUnavailable if the explorer could not be asked,
+     *   or if its chain does not have the last synced block, so that its answer proves nothing
+     */
+    suspend fun removePendingTransaction(txId: String) {
+        log.i { "removePendingTransaction($txId)" }
+        spendMutex.withLock { syncManager.removePendingTransaction(txId) }
+    }
+
     // Sending
 
     /**
@@ -239,10 +275,11 @@ class BitcoinKit private constructor(
      * it spends leave the balance, its keys are marked used, and it shows as pending in
      * [transactions]. [broadcastTransaction] does not change that record, even when
      * the explorer rejects the transaction. The coins stay reserved for it, also
-     * across full syncs. If it never reaches the network, they come back only with
-     * [clearData] and [start], and the pending entry stays until then.
+     * across full syncs. If it never reaches the network, the pending entry stays until
+     * [removePendingTransaction] removes it, and the next full sync then brings them back.
      *
-     * Waits for a [send] or [broadcastSigned] that is running.
+     * Waits for a [send], [broadcastSigned], [broadcastTransaction] or
+     * [removePendingTransaction] that is running.
      * @return the created transaction (not yet broadcast)
      */
     suspend fun createTransaction(
@@ -332,7 +369,7 @@ class BitcoinKit private constructor(
     /**
      * Broadcast a transaction from [finalizeSigned], and record the spend as [send]
      * does, with the same outcomes after a failure. Like [broadcastTransaction], it
-     * needs a running sync. Waits for a [send] that is running.
+     * needs a running sync. Waits for the same calls as [createTransaction].
      *
      * @return the transaction ID if successful
      * @throws PsbtException.OtherWallet if [signed] was finalized by a kit for another wallet
@@ -343,7 +380,7 @@ class BitcoinKit private constructor(
 
     /**
      * Create, sign, and broadcast a transaction. Like [broadcastTransaction], it needs
-     * a running sync.
+     * a running sync. Waits for the same calls as [createTransaction].
      *
      * The spend is recorded: spent UTXOs removed, a pending entry in [transactions] and,
      * after the broadcast, keys marked used. What a failure leaves depends on its cause:
@@ -356,8 +393,9 @@ class BitcoinKit private constructor(
      *   or a cancellation during the broadcast. The payment may go through, so the pending
      *   entry stays and the coins are [BalanceInfo.locked]. Check [transactions] before a
      *   retry, which would pay again from other coins. If the transaction never arrived, the
-     *   next full sync frees its coins. The pending entry stays until [clearData], or becomes
-     *   [TransactionStatus.INVALID] once the network has a later transaction with those coins.
+     *   next full sync frees its coins. The pending entry stays until
+     *   [removePendingTransaction], or becomes [TransactionStatus.INVALID] once the network has
+     *   a later transaction with those coins.
      *
      * @return the transaction ID if successful, also when the explorer answers that the
      *   network has this transaction already
@@ -389,9 +427,10 @@ class BitcoinKit private constructor(
 
     /**
      * Broadcast a raw transaction. Changes no wallet state, whatever the outcome.
+     * Waits for the same calls as [createTransaction].
      */
-    suspend fun broadcastTransaction(rawTxHex: String): Result<String> {
-        return syncManager.broadcastTransaction(rawTxHex)
+    suspend fun broadcastTransaction(rawTxHex: String): Result<String> = spendMutex.withLock {
+        syncManager.broadcastTransaction(rawTxHex)
     }
 
     /**

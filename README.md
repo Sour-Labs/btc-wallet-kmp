@@ -297,14 +297,15 @@ What a failed `send` leaves behind depends on its cause:
 - After a timeout, a dropped connection or a 5xx the payment may still go through. The wallet
   then shows it as pending and counts its coins as locked, and a retry would pay a second time
   from other coins. If it never arrived, the next full sync frees its coins, and it becomes
-  `INVALID` once the network has a later transaction that spends one of them.
+  `INVALID` once the network has a later transaction that spends one of them. To take it out of
+  the history before that, see [Removing a Pending Transaction](#removing-a-pending-transaction).
 
 ### Creating Transactions Without Broadcasting
 
 `createTransaction` and `createSweepTransaction` record the spend at once, before you
 broadcast: the coins leave the balance and the transaction shows as pending. The coins stay
 reserved for it, also when `broadcastTransaction` fails. If it never reaches the network,
-`clearData()` and `start()` bring them back.
+[remove it](#removing-a-pending-transaction) to bring them back.
 
 ```kotlin
 // Create a signed transaction without broadcasting
@@ -332,6 +333,37 @@ val sweepTx = wallet.createSweepTransaction(
 )
 wallet.broadcastTransaction(sweepTx.rawTx.toHexString())
 ```
+
+### Removing a Pending Transaction
+
+A transaction that never reached the network stays pending in `transactions()`. The library
+does not remove it by itself: that the explorer does not know a transaction is no proof that
+it never arrives. An app can remove it:
+
+```kotlin
+try {
+    wallet.removePendingTransaction(txId)
+    wallet.refresh() // Brings its coins back
+} catch (e: TransactionRemovalException.NotPending) {
+    println("Not pending: ${e.status}") // null when it is not in the wallet
+} catch (e: TransactionRemovalException.KnownToExplorer) {
+    println("The network has it, so it can still confirm")
+} catch (e: TransactionRemovalException.ExplorerUnavailable) {
+    println("The explorer could not be asked or is behind, or no sync is running")
+}
+```
+
+**Warn the user first.** This does not cancel the payment. Anyone who has the signed transaction
+can still broadcast it, until another transaction spends one of its inputs. If it arrives after
+all, a later sync adds it again, and a new payment from other coins has then paid twice.
+
+Two limits:
+
+- Only a pending transaction can be removed. One that became `INVALID` reserves no coins, but it
+  stays in the history until `clearData()`.
+- When another pending transaction spends the same coin, the coin stays reserved until you remove
+  that one too. That happens when a full sync freed the coin of a `send` that never arrived, and
+  a later transaction took it.
 
 ### Signing with a Hardware Wallet (PSBT)
 
@@ -705,6 +737,7 @@ The main facade class. Key properties and methods:
 | `finalizeSigned()` | Check what the hardware wallet signed against the draft |
 | `broadcastSigned()` | Broadcast a transaction from `finalizeSigned()` |
 | `transactions()` | Get transaction history |
+| `removePendingTransaction()` | Remove a pending transaction that the explorer does not know |
 | `getRecommendedFees()` | Get fee estimates |
 
 ### Static Methods

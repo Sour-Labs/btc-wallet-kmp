@@ -162,18 +162,78 @@ class PublicKeyManager(
         }
 
     /**
+     * Run [block] under the lock that a sync holds while it stores what it read about an
+     * address. The functions that need this lock say so. It is not reentrant.
+     */
+    internal suspend fun <T> withCoinsLock(block: suspend () -> T): T = coinsMutex.withLock { block() }
+
+    /**
      * [change] the stored coins of [keys], for a spend or a correction. With [reread], the next
      * full sync reads those coins again even if the explorer reports no new activity, which frees
      * the locked coins of a transaction that never arrived. Only that read removes the mark.
      */
     internal suspend fun changeCoins(keys: List<WalletPublicKey>, reread: Boolean, change: suspend () -> Unit) =
-        coinsMutex.withLock {
-            for (key in keys.distinctBy { it.path }) {
-                spendCounts[key.path] = (spendCounts[key.path] ?: 0) + 1
-                if (reread) updateCounts(key.path) { it.lastSyncedChainTxCount to REREAD_TX_COUNT }
-            }
+        withCoinsLock {
+            noteChange(keys.map { it.path }) { path -> if (reread) updateCounts(path, counts = ::toReread) }
             change()
         }
+
+    /**
+     * Mark the coins of [paths] as [changeCoins] does with a reread, but throw when the storage
+     * can't store a mark. The caller holds the lock of [withCoinsLock], also for its change.
+     */
+    internal suspend fun markToReread(paths: Collection<String>) =
+        noteChange(paths) { path -> storeCounts(path, counts = ::toReread) }
+
+    /** Count a change of the coins of each of [paths], and [mark] it. The caller holds [coinsMutex]. */
+    private suspend fun noteChange(paths: Collection<String>, mark: suspend (path: String) -> Unit) {
+        for (path in paths.distinct()) {
+            spendCounts[path] = (spendCounts[path] ?: 0) + 1
+            mark(path)
+        }
+    }
+
+    private fun toReread(stored: WalletPublicKey) = stored.lastSyncedChainTxCount to REREAD_TX_COUNT
+
+    // The paths whose address the explorer reported with history, since this object was created.
+    // Storage gets the counts only once the address is read, which is later or can fail.
+    private val pathsWithHistory = mutableSetOf<String>()
+
+    /**
+     * Mark the key of [path] as used, because the explorer knows a transaction of its address.
+     * From then on, [canMarkAsUnused] refuses it. The caller holds the lock of [withCoinsLock].
+     */
+    internal suspend fun recordHistory(path: String) {
+        pathsWithHistory += path
+        // Reads the key again: a removal can have marked it unused since the caller read it.
+        markAsUsed(path)
+    }
+
+    /**
+     * Whether [markAsUsed] can be undone for the key of [path]: not when its address has
+     * history, or was not read at the stored tip. The caller holds the lock of [withCoinsLock].
+     */
+    internal suspend fun canMarkAsUnused(path: String): Boolean {
+        val key = storage.findByPath(path) ?: return false
+        // The mempool count can be the mark of markToReread(), which says nothing about history.
+        return key.isUsed && path !in pathsWithHistory &&
+            key.lastSyncedChainTxCount == 0 && key.lastSyncedMempoolTxCount <= 0
+    }
+
+    /**
+     * Undo [markAsUsed] for the key of [path], whose only transaction was removed, so that it
+     * does not widen the gap of unused keys. A failure is only logged. The caller checked
+     * [canMarkAsUnused] under the same lock.
+     */
+    internal suspend fun markAsUnused(path: String) {
+        try {
+            storage.markAsUnused(path)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w(e) { "Could not mark $path as unused" }
+        }
+    }
 
     /**
      * Record that the address of [path] is not read at the stored tip. With [forgetTxs], the
@@ -184,15 +244,24 @@ class PublicKeyManager(
     }
 
     /** Store new chain and mempool counts for [path]. The caller holds [coinsMutex]. */
+    private suspend fun storeCounts(
+        path: String,
+        forgetTxs: Boolean = false,
+        counts: (stored: WalletPublicKey) -> Pair<Int, Int>
+    ) {
+        val stored = storage.findByPath(path) ?: return
+        val (chain, mempool) = counts(stored)
+        storage.updateSyncState(path, chain, mempool, stored.lastSyncedChainTipTxid.takeUnless { forgetTxs })
+    }
+
+    /** [storeCounts], but a failure is only logged. */
     private suspend fun updateCounts(
         path: String,
         forgetTxs: Boolean = false,
         counts: (stored: WalletPublicKey) -> Pair<Int, Int>
     ) {
         try {
-            val stored = storage.findByPath(path) ?: return
-            val (chain, mempool) = counts(stored)
-            storage.updateSyncState(path, chain, mempool, stored.lastSyncedChainTipTxid.takeUnless { forgetTxs })
+            storeCounts(path, forgetTxs, counts)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
