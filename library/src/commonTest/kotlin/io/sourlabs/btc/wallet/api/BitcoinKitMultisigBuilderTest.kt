@@ -1,5 +1,8 @@
 package io.sourlabs.btc.wallet.api
 
+import fr.acinq.bitcoin.ByteVector
+import fr.acinq.bitcoin.DeterministicWallet
+import fr.acinq.bitcoin.MnemonicCode
 import io.sourlabs.btc.wallet.core.WalletConfig
 import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import io.sourlabs.btc.wallet.descriptors.MultisigAddressDeriver
@@ -73,6 +76,34 @@ class BitcoinKitMultisigBuilderTest {
         assertEquals(expected, kitAddress, "kit.receiveAddress() must match MultisigAddressDeriver")
         assertTrue(kitAddress.startsWith("bc1q"), "expected mainnet P2WSH bech32 prefix")
         assertEquals(62, kitAddress.length)
+    }
+
+    /** BIP-48 puts P2WSH multisig keys at m/48'/0'/0'/2', one level below an account key. */
+    @Test
+    fun bip48KeyOpensInAnyPositionWithTheSameAddresses() = runTest {
+        val seed = MnemonicCode.toSeed(List(11) { "abandon" } + "about", passphrase = "")
+        val master = DeterministicWallet.generate(ByteVector(seed))
+        fun keyAt(path: String): String {
+            val key = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(master, path))
+            return "[73c5da0a/${path.replace('\'', 'h')}]${key.encode(testnet = false)}/<0;1>/*"
+        }
+        val bip48 = keyAt("48'/0'/0'/2'")
+        // The other cosigner is an account key (depth 3), then a BIP-48 key too.
+        for (other in listOf(keyAt("84'/0'/0'"), keyAt("48'/0'/1'/2'"))) {
+            val (bip48First, bip48Second) = listOf(listOf(bip48, other), listOf(other, bip48)).map { keys ->
+                val body = "wsh(sortedmulti(2,${keys.joinToString(",")}))"
+                val config = WalletConfig.WatchOnlyDescriptor("$body#${DescriptorChecksum.compute(body)}")
+                val kit = BitcoinKit.builder(config).build()
+                assertTrue(kit.isWatchOnly)
+                val descriptor = assertIs<OutputDescriptor.Multisig>(config.parsedOutputDescriptor).descriptor
+                val addresses = listOf(false, true).flatMap { change ->
+                    (0..2).map { MultisigAddressDeriver.derive(descriptor, change, it) }
+                }
+                assertEquals(addresses.first(), kit.receiveAddress())
+                addresses
+            }
+            assertEquals(bip48First, bip48Second)
+        }
     }
 
     @Test

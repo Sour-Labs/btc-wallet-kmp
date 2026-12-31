@@ -424,17 +424,17 @@ class HDWalletManagerTest {
         }
     }
 
-    /** A cosigner from m/48'/0'/0'/2' (BIP-48) is one level deeper than the first one here. */
+    /** A cosigner from m/48'/0'/0'/2' (BIP-48) is one level deeper than an account key. */
     @Test
-    fun multisigAcceptsLaterCosignerAtAnotherDepth() {
+    fun multisigAcceptsCosignerAtAnotherDepthInAnyPosition() {
         val master = DeterministicWallet.generate(ByteVector(testMnemonic.toSeed()))
         val bip48 = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(master, "m/48'/0'/0'/2'"))
         assertEquals(4, bip48.depth)
         val account = HDWalletManager.fromMnemonic(testMnemonic).accountXpub
-        val wallet = multisigManager(
-            listOf(account.encode(testnet = false), bip48.encode(testnet = false)), Network.MAINNET
-        )
-        assertTrue(wallet.isWatchOnly)
+        for (keys in listOf(listOf(account, bip48), listOf(bip48, account))) {
+            val wallet = multisigManager(keys.map { it.encode(testnet = false) }, Network.MAINNET)
+            assertTrue(wallet.isWatchOnly)
+        }
     }
 
     private fun multisigManager(keys: List<String>, network: Network): HDWalletManager =

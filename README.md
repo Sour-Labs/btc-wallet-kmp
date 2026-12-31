@@ -190,9 +190,9 @@ val config = WalletConfig.WatchOnlyDescriptor(
 | `tr(KEY)` | `BIP86`, key path only |
 | `wsh(sortedmulti(M, KEY1, ..., KEYN))` | P2WSH multisig, receive and sync only |
 
-The key must be at account depth (BIP-32 depth 3), or for multisig the first key. So the
-usual BIP-48 multisig export, whose keys are at `m/48'/0'/0'/2'` (depth 4), is not supported
-yet when such a key comes first. The `[fingerprint/path]` key origin is optional, but
+The key of a single-key descriptor must be at account depth (BIP-32 depth 3). Multisig keys
+can be at any depth, such as the usual BIP-48 keys at `m/48'/0'/0'/2'` (depth 4). The
+`[fingerprint/path]` key origin is optional, but
 [signing with a hardware wallet](#signing-with-a-hardware-wallet-psbt) needs it.
 
 An import screen must handle two exceptions. Catch `WalletException`, which both extend, to
@@ -200,9 +200,8 @@ handle them together, or catch each one to tell the cases apart:
 
 - `WalletConfig.WatchOnlyDescriptor(...)` throws `DescriptorException` for an invalid or
   unsupported descriptor.
-- `BitcoinKit.builder(config).build()` throws `WalletInitializationException` when that key
-  is not at account depth: for example a master key, or a valid multisig descriptor whose
-  first key is a BIP-48 key.
+- `BitcoinKit.builder(config).build()` throws `WalletInitializationException` when the
+  key of a single-key descriptor is not at account depth, for example a master key.
 
 To export a wallet as a descriptor, for example to watch it from another app:
 

@@ -5,7 +5,6 @@ import fr.acinq.bitcoin.DeterministicWallet
 import fr.acinq.bitcoin.MnemonicCode
 import io.sourlabs.btc.wallet.api.BitcoinKit
 import io.sourlabs.btc.wallet.api.DescriptorException
-import io.sourlabs.btc.wallet.api.WalletException
 import io.sourlabs.btc.wallet.api.WalletInitializationException
 import io.sourlabs.btc.wallet.descriptors.DescriptorChecksum
 import kotlin.test.Test
@@ -67,21 +66,17 @@ class WatchOnlyDescriptorTest {
         assertTrue(ex.message!!.contains("Got depth 0"), "was ${ex.message}")
     }
 
-    /** The README names this limit. When the library opens such a wallet, correct the README too. */
+    /** Only multisig takes a BIP-48 key: a single-key wallet keeps the account-depth rule. */
     @Test
-    fun bip48MultisigDescriptorFailsOnlyWhenTheWalletIsBuilt() {
+    fun singleKeyDescriptorRejectsBip48Key() {
         val seed = MnemonicCode.toSeed(List(11) { "abandon" } + "about", passphrase = "")
         val master = DeterministicWallet.generate(ByteVector(seed))
-        val keys = listOf("48'/0'/0'/2'", "48'/0'/1'/2'").map { path ->
-            val key = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(master, path))
-            "[73c5da0a/${path.replace('\'', 'h')}]${key.encode(testnet = false)}/<0;1>/*"
-        }
-        val body = "wsh(sortedmulti(2,${keys.joinToString(",")}))"
+        val key = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(master, "48'/0'/0'/2'"))
+        val body = "wpkh(${key.encode(testnet = false)}/<0;1>/*)"
         val config = WalletConfig.WatchOnlyDescriptor("$body#${DescriptorChecksum.compute(body)}")
 
-        val ex = assertFailsWith<WalletException> { BitcoinKit.builder(config).build() }
+        val ex = assertFailsWith<WalletInitializationException> { BitcoinKit.builder(config).build() }
 
-        assertTrue(ex is WalletInitializationException, "was $ex")
         assertTrue(ex.message!!.contains("Got depth 4"), "was ${ex.message}")
     }
 

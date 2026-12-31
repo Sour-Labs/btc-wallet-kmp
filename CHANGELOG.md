@@ -116,6 +116,10 @@ Until `1.0.0`, treat every `0.x → 0.y` bump as potentially breaking.
 
 ### Fixed
 
+- A `wsh(sortedmulti(...))` descriptor whose first key is not at account depth now opens,
+  such as the usual BIP-48 export with keys at `m/48'/0'/0'/2'`. `build()` used to throw
+  `WalletInitializationException` for it, but accepted the same key in a later position.
+  Single-key wallets still need a key at account depth.
 - A chain reorg no longer leaves wrong data in the history. The sync now compares the hash
   of the stored tip with the explorer's chain, also when the height did not change. After a
   reorg, it reads the recent transactions and the coins of each used address again, and asks
