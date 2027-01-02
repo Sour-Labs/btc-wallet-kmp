@@ -1,15 +1,15 @@
 [versions]
-agp = "9.0.1"
-kotlin = "2.3.10"
+agp = "9.5.3"
+kotlin = "2.5.0"
 android-minSdk = "24"
 android-compileSdk = "36"
-vanniktechMavenPublish = "0.36.0"
-acinq-bitcoin-kmp = "0.29.0"
-acinq-secp256k1-kmp = "0.22.0"
-ktor = "3.4.0"
-kotlinx-coroutines = "1.10.2"
-kotlinx-serialization = "1.10.0"
-kermit = "2.1.0"
+vanniktechMavenPublish = "0.37.0"
+acinq-bitcoin-kmp = "0.34.2"
+acinq-secp256k1-kmp = "0.26.0"
+ktor = "3.6.3"
+kotlinx-coroutines = "1.11.0"
+kotlinx-serialization = "1.13.0"
+kermit = "2.2.1"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
